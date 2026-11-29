@@ -1,0 +1,6 @@
+# DeepSeek Harness (dsh) bundle patch for Slide Studio
+- insert:
+    - id: slide-studio
+      name: 'dsh-plugin-slide-studio'
+      config:
+        enabled: true

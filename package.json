@@ -1,0 +1,82 @@
+{
+  "name": "dsh-plugin-slide-studio",
+  "version": "1.0.0",
+  "description": "Dual-mode HTML2PPTX presentation studio plugin & skill for DeepSeek Harness (dsh): zero-Python native editable PPTX with Camera Rig Morph + 60fps web showcase.",
+  "type": "module",
+  "main": "./index.js",
+  "bin": {
+    "dsh-slide-studio": "./cli.js"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "author": "z1ro",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/z1roce/dsh-plugin-slide-studio.git"
+  },
+  "homepage": "https://github.com/z1roce/dsh-plugin-slide-studio#readme",
+  "bugs": {
+    "url": "https://github.com/z1roce/dsh-plugin-slide-studio/issues"
+  },
+  "files": [
+    "index.js",
+    "cli.js",
+    "cordis.patch.yml",
+    "assets/",
+    "skills/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "title": {
+      "en": "Slide Studio (HTML2PPTX & 60fps Web Slides)",
+      "zh": "Slide Studio 双栖高颜值演示文稿工作台"
+    },
+    "icon": "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%231E3A8A'/><rect x='10' y='12' width='44' height='28' rx='5' fill='%23FFFFFF'/><rect x='15' y='17' width='18' height='6' rx='2' fill='%232563EB'/><rect x='15' y='26' width='14' height='9' rx='2' fill='%23DBEAFE'/><circle cx='42' cy='26' r='7' fill='none' stroke='%23F97316' stroke-width='4'/><path d='M24 46h16M32 40v12' stroke='%2393C5FD' stroke-width='3.5' stroke-linecap='round'/></svg>",
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "deepseek-harness-plugins",
+    "cordis",
+    "pptx",
+    "ppt",
+    "presentation",
+    "slides",
+    "html2pptx",
+    "skill"
+  ],
+  "dependencies": {
+    "jszip": "^3.10.1",
+    "playwright-core": "^1.50.0",
+    "pptxgenjs": "^3.12.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*",
+    "@deepseek-ai/dsh-tools": "*",
+    "@deepseek-ai/dsh-skill": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-tools": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-skill": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "license": "MIT"
+}
