@@ -287,13 +287,9 @@ export function apply(ctx, config = {}) {
     }));
   };
 
-  if (ctx.skills) {
-    registerBundledSkill(ctx.skills);
-  } else if (typeof ctx.inject === 'function') {
-    ctx.inject(['skills'], (subCtx) => {
-      registerBundledSkill(subCtx.skills);
-    });
-  }
+  ctx.inject(['skills'], (subCtx) => {
+    registerBundledSkill(subCtx.skills);
+  });
 }
 
 export default { name, inject, apply };
