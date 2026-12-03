@@ -7,17 +7,19 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { expandUserPath, playwrightCore, resolveBrowserExecutable } from './browser-runtime.mjs';
 
-export async function searchFreeMedia(query, limit = 6) {
+export async function searchFreeMedia(query, limit = 6, { signal = null } = {}) {
+  signal?.throwIfAborted?.();
   const results = [];
   const q = String(query || '').trim();
   if (!q) return results;
+  const combineSignal = (ms) => (signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms));
 
   // 1. Openverse 免密公开 API
   try {
     const ovUrl = `https://api.openverse.org/v1/images/?q=${encodeURIComponent(q)}&page_size=${Math.min(20, limit * 2)}`;
     const res = await fetch(ovUrl, {
-      headers: { 'User-Agent': 'DSH-SlideStudio/1.0' },
-      signal: AbortSignal.timeout(8000),
+      headers: { 'User-Agent': 'DSH-SlideStudio/2.1' },
+      signal: combineSignal(8000),
     });
     if (res.ok) {
       const data = await res.json();
@@ -35,14 +37,16 @@ export async function searchFreeMedia(query, limit = 6) {
         if (results.length >= limit) return results;
       }
     }
-  } catch {}
+  } catch (err) {
+    if (signal?.aborted) throw err;
+  }
 
   // 2. Wikimedia Commons 免密回退
   try {
     const wmUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(q)}&gsrlimit=${Math.min(15, limit * 2)}&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json&origin=*`;
     const res = await fetch(wmUrl, {
-      headers: { 'User-Agent': 'DSH-SlideStudio/1.0' },
-      signal: AbortSignal.timeout(8000),
+      headers: { 'User-Agent': 'DSH-SlideStudio/2.1' },
+      signal: combineSignal(8000),
     });
     if (res.ok) {
       const data = await res.json();
@@ -63,16 +67,28 @@ export async function searchFreeMedia(query, limit = 6) {
         if (results.length >= limit) break;
       }
     }
-  } catch {}
+  } catch (err) {
+    if (signal?.aborted) throw err;
+  }
 
   return results;
 }
 
-export async function fetchAndCropImage({ url, outputPath, width = 800, height = 500, focus = 'center' }) {
-  const absOut = expandUserPath(outputPath);
+export async function fetchAndCropImage({
+  url,
+  outputPath,
+  width = 800,
+  height = 500,
+  focus = 'center',
+  cwd = process.cwd(),
+  signal = null,
+}) {
+  signal?.throwIfAborted?.();
+  const absOut = expandUserPath(outputPath, cwd);
+  const fetchSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000);
   const res = await fetch(url, {
-    headers: { 'User-Agent': 'Mozilla/5.0 DSH-SlideStudio/1.0' },
-    signal: AbortSignal.timeout(15000),
+    headers: { 'User-Agent': 'Mozilla/5.0 DSH-SlideStudio/2.1' },
+    signal: fetchSignal,
   });
   if (!res.ok) {
     throw new Error(`下载图片失败 (${res.status}): ${url}`);
@@ -86,6 +102,10 @@ export async function fetchAndCropImage({ url, outputPath, width = 800, height =
     headless: true,
     args: ['--no-sandbox', '--disable-gpu'],
   });
+  const onAbort = () => {
+    browser.close().catch(() => {});
+  };
+  signal?.addEventListener?.('abort', onAbort, { once: true });
 
   try {
     const page = await browser.newPage();
@@ -128,6 +148,7 @@ export async function fetchAndCropImage({ url, outputPath, width = 800, height =
       height: Math.round(height),
     };
   } finally {
-    await browser.close();
+    signal?.removeEventListener?.('abort', onAbort);
+    await browser.close().catch(() => {});
   }
 }

@@ -199,6 +199,9 @@ section.slide.slide--dark,
 
 .eyebrow {
   display: inline-block;
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
   padding: 3px 12px;
   border-radius: 999px;
   background: var(--primary-soft);
@@ -298,9 +301,9 @@ section.slide.slide--dark,
 }
 
 .card--soft { background: var(--surface-soft); border-color: var(--border-strong); }
-.card--accent { border-top: 4px solid var(--primary); }
-.card--warn { background: #FFFBEB; border: 1px solid #FCD34D; border-top: 4px solid var(--warn); }
-.card--danger { background: #FEF2F2; border: 1px solid #FCA5A5; border-top: 4px solid var(--danger); }
+.card--accent { position: relative; overflow: hidden; box-shadow: var(--shadow-card), inset 0 4px 0 0 var(--primary); }
+.card--warn { position: relative; overflow: hidden; background: #FFFBEB; border: 1px solid #FCD34D; box-shadow: var(--shadow-card), inset 0 4px 0 0 var(--warn); }
+.card--danger { position: relative; overflow: hidden; background: #FEF2F2; border: 1px solid #FCA5A5; box-shadow: var(--shadow-card), inset 0 4px 0 0 var(--danger); }
 .card--glass { background: rgba(255, 255, 255, 0.09); border: 1px solid rgba(255, 255, 255, 0.2); color: #FFFFFF; box-shadow: none; }
 
 .card-head {
@@ -535,9 +538,167 @@ table.data-table tr:nth-child(even) td {
 [data-theme="museum-book"] .opening .deck-lead { margin: 48px 0 0 130px; color: var(--ink-muted); }
 .story h2 { font-size: 46px; line-height: 1.2; font-weight: 760; }
 .story h3 { font-size: 28px; line-height: 1.3; }
-.story :is(p,li) { font-size: 22px; line-height: 1.48; }
+:where(.story) :is(p,li) { font-size: 22px; line-height: 1.48; }
 .story .metric { font: 800 90px/1.05 var(--font-num); color: var(--accent); }
 .story :is(figcaption,caption,small) { color: var(--ink-muted); font-size: 18px; line-height: 1.4; }
 .story table.data-table, .story table.data-table :is(td,th) { font-size: 20px; color: var(--ink); background: var(--paper); }
 .story table.data-table th { border-bottom: 2px solid var(--ink); }
 .story table.data-table td { border-bottom: 1px solid var(--ink-muted); }
+
+/* v2.1 Editorial High-Craft Layout System (Magazine / Keynote / Swiss / Museum) */
+[data-theme="editorial-print"] { --surface-warm: #E9E6DE; --stage-bg: #141413; --stage-ink: #FAF9F6; --stage-muted: #B8B8B2; --accent-on: #FFFFFF; }
+[data-theme="swiss-grid"] { --surface-warm: #E5E4DE; --stage-bg: #161614; --stage-ink: #F7F7F4; --stage-muted: #B4B4AE; --accent-on: #FFFFFF; }
+[data-theme="keynote-black"] { --surface-warm: #1A1B1E; --stage-bg: #15161A; --stage-ink: #FAF9F6; --stage-muted: #A6A8AE; --accent-on: #141413; }
+[data-theme="museum-book"] { --surface-warm: #EAE3D4; --stage-bg: #1F1E1A; --stage-ink: #F8F5EE; --stage-muted: #C2BCB0; --accent-on: #FFFFFF; }
+
+.slide.flush { padding: 0 !important; gap: 0 !important; }
+.story-kicker {
+  align-self: flex-start;
+  width: fit-content;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 0.4px;
+}
+.story-sub { font-size: 20px; line-height: 1.45; color: var(--ink-muted); max-width: 920px; }
+.story-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid rgba(120, 120, 114, 0.28);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 18px;
+  color: var(--ink-muted);
+}
+
+/* 1. 左暗右亮破框双区舞台 (Split Stage) */
+.split-stage {
+  display: grid;
+  grid-template-columns: 460px 1fr;
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+}
+.stage-dark {
+  background: var(--stage-bg, #141413);
+  color: var(--stage-ink, #FAF9F6);
+  padding: 52px 48px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+}
+.stage-dark h1, .stage-dark h2, .stage-dark h3 { color: var(--stage-ink, #FAF9F6); }
+.stage-dark p, .stage-dark li { color: var(--stage-muted, #C2C2BC); }
+.stage-dark .metric { color: var(--stage-ink, #FAF9F6); font-size: 82px; line-height: 1.02; font-weight: 800; }
+.stage-dark .accent-val { color: #60A5FA; font-weight: 800; }
+[data-theme="swiss-grid"] .stage-dark .accent-val { color: #FB923C; }
+[data-theme="keynote-black"] .stage-dark .accent-val { color: var(--accent); }
+[data-theme="museum-book"] .stage-dark .accent-val { color: #E28575; }
+.stage-light {
+  background: var(--paper, #F6F4EF);
+  color: var(--ink, #141413);
+  padding: 52px 56px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 22px;
+}
+
+/* 2. 横向高对比度比较条带 (Compare Stack) */
+.compare-stack { display: flex; flex-direction: column; gap: 16px; }
+.compare-row {
+  background: var(--surface-warm, #E9E6DE);
+  border-radius: 12px;
+  padding: 20px 26px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 20px;
+}
+.compare-row--hero {
+  background: var(--accent, #1948D4);
+  color: var(--accent-on, #FFFFFF);
+  box-shadow: 0 12px 28px rgba(20, 20, 19, 0.16);
+}
+.compare-row h3 { font-size: 24px; font-weight: 800; color: var(--ink); line-height: 1.25; }
+.compare-row p { font-size: 19px; color: var(--ink-muted); margin-top: 4px; line-height: 1.35; }
+.compare-row .compare-val { font-size: 28px; font-weight: 800; color: var(--ink); white-space: nowrap; flex-shrink: 0; }
+.compare-row--hero h3, .compare-row--hero .compare-val { color: var(--accent-on, #FFFFFF); }
+.compare-row--hero p { color: var(--accent-on, #FFFFFF); opacity: 0.88; }
+
+/* 3. 三阶质感递进色卡 (Tier Grid: 白 → 暖灰 → 炭黑) */
+.tier-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 22px;
+  flex: 1;
+  min-height: 0;
+}
+.tier-card {
+  border-radius: 14px;
+  padding: 28px 28px 30px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 18px;
+}
+.tier-card--paper { background: #FFFFFF; color: #141413; box-shadow: 0 10px 28px rgba(20, 20, 19, 0.06); }
+.tier-card--warm { background: var(--surface-warm, #E9E6DE); color: var(--ink, #141413); }
+.tier-card--ink { background: var(--stage-bg, #141413); color: var(--stage-ink, #FAF9F6); box-shadow: 0 16px 36px rgba(20, 20, 19, 0.18); }
+.tier-card .tier-step { font-size: 18px; font-weight: 800; color: var(--accent); }
+.tier-card--ink .tier-step { color: #93C5FD; }
+[data-theme="swiss-grid"] .tier-card--ink .tier-step { color: #FB923C; }
+[data-theme="museum-book"] .tier-card--ink .tier-step { color: #E28575; }
+.tier-card h3 { font-size: 26px; font-weight: 800; line-height: 1.25; }
+.tier-card p { font-size: 20px; line-height: 1.48; opacity: 0.86; }
+.tier-card--ink h3, .tier-card--ink .tier-num { color: var(--stage-ink, #FAF9F6); }
+.tier-card--ink p { color: var(--stage-muted, #C7C7C0); opacity: 1; }
+.tier-card .tier-num { font-family: var(--font-num); font-size: 46px; font-weight: 800; line-height: 1.05; color: var(--ink); opacity: 1; }
+.tier-card--warm .tier-num { color: var(--accent); }
+.tier-card--ink .tier-num { color: var(--stage-ink, #FAF9F6); }
+.tier-card .tier-meta { font-size: 18px; opacity: 0.78; margin-top: 4px; }
+
+/* 4. 无框落纸指标横带 & 杂志引语 & 图文分栏 */
+.stat-band {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 28px;
+  padding-top: 18px;
+  border-top: 2px solid var(--ink);
+}
+.stat-band--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 22px; }
+.stat-item { display: flex; flex-direction: column; gap: 6px; }
+.stat-val { font-family: var(--font-num); font-size: 52px; font-weight: 800; line-height: 1.05; color: var(--accent); }
+.stat-label { font-size: 20px; font-weight: 700; color: var(--ink); }
+.stat-note { font-size: 18px; color: var(--ink-muted); line-height: 1.38; }
+
+.media-split {
+  display: grid;
+  grid-template-columns: 1.05fr 0.95fr;
+  gap: 36px;
+  flex: 1;
+  min-height: 0;
+  align-items: center;
+}
+.media-frame {
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--surface-warm, #E9E6DE);
+}
+.media-frame img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+.quote-block {
+  border-left: 5px solid var(--accent);
+  padding: 6px 0 6px 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.quote-text { font-size: 28px; font-weight: 700; line-height: 1.42; color: var(--ink); }
+.quote-author { font-size: 18px; color: var(--ink-muted); }

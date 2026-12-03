@@ -46,7 +46,11 @@ function singleSlide(input) {
 }
 
 function validKey(page) {
-  const num = typeof page === 'string' && /^\s*[1-9]\d*\s*$/.test(page) ? Number(page.trim()) : page;
+  let num = page;
+  if (typeof page === 'string') {
+    const trimmed = page.trim();
+    if (/^[1-9]\d*(?:\.0+)?$/.test(trimmed)) num = Number(trimmed);
+  }
   if (!Number.isSafeInteger(num) || num < 1) throw new Error('page 必须是从 1 开始的整数。');
   return num;
 }
@@ -55,9 +59,9 @@ function escapeHtml(value) {
   return value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 
-function resolveDraft(draftDir) {
+function resolveDraft(draftDir, cwd = process.cwd()) {
   if (typeof draftDir !== 'string' || !draftDir.trim()) throw new Error('缺少 draftDir。');
-  return expandUserPath(draftDir);
+  return expandUserPath(draftDir, cwd);
 }
 
 async function readMetadata(storage) {
@@ -107,8 +111,8 @@ async function listKeys(storage) {
     .map(file => Number.parseInt(file.name, 10)).sort((a, b) => a - b);
 }
 
-export async function manageDraft({ action, draftDir, page, html, title, world } = {}) {
-  const root = resolveDraft(draftDir);
+export async function manageDraft({ action, draftDir, page, html, title, world, cwd = process.cwd() } = {}) {
+  const root = resolveDraft(draftDir, cwd);
   const storage = path.join(root, storageName);
   const meta = action === 'init' ? await initialize(root, storage, title, world) : await readMetadata(storage);
   if (action === 'upsert_slide') {
@@ -130,8 +134,8 @@ export async function manageDraft({ action, draftDir, page, html, title, world }
   return { ok: true, draftDir: root, title: meta.title, world: meta.world, pages, slideCount: pages.length };
 }
 
-export async function withDraftHtml(draftDir, callback) {
-  const root = resolveDraft(draftDir);
+export async function withDraftHtml(draftDir, callback, { cwd = process.cwd() } = {}) {
+  const root = resolveDraft(draftDir, cwd);
   const storage = path.join(root, storageName);
   const meta = await readMetadata(storage);
   // Retry if a page is removed during the snapshot. Atomic page renames prevent partial reads.

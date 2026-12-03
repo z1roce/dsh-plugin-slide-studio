@@ -10,8 +10,6 @@
  */
 (function () {
   if (typeof window === 'undefined') return;
-  const params = new URLSearchParams(window.location.search || '');
-  if (params.get('export') === '1' || window.__H2P_EXPORT__) return;
 
   const TRANSITION_MODES = ['bento-spring', 'spatial-3d', 'depth-warp', 'liquid-diagonal', 'origin-expand'];
   const TRANSITION_LABELS = {
@@ -22,18 +20,33 @@
     'origin-expand': '焦点展开',
   };
 
-  function buildInteractiveChartSvg(container) {
+  function parseChartJson(raw) {
+    if (typeof window.__slideStudioParseJson === 'function') {
+      return window.__slideStudioParseJson(raw);
+    }
+    return JSON.parse(raw || '{}');
+  }
+
+  function buildInteractiveChartSvg(container, staticMode = false) {
     let spec;
     try {
-      spec = JSON.parse(container.getAttribute('data-ppt-chart') || '{}');
+      spec = parseChartJson(container.getAttribute('data-ppt-chart') || '{}');
     } catch {
       return;
     }
+    if (!spec || typeof spec !== 'object') return;
     const type = spec.type || 'bar';
     const categories = spec.categories || spec.labels || [];
-    const series = spec.series || [];
+    const series = Array.isArray(spec.series) && spec.series.length
+      ? spec.series
+      : (Array.isArray(spec.values) ? [{ name: spec.seriesName || spec.title || '数据', values: spec.values }] : []);
+    if (!categories.length || !series.length) return;
     const palette = (spec.colors || series[0]?.colors || series.map((s) => s.color).filter(Boolean));
     const colors = palette.length ? palette : ['#2563EB', '#F59E0B', '#0EA5E9', '#8B5CF6', '#EC4899', '#14B8A6'];
+    const suffix = spec.valueSuffix || (spec.showPercent ? '%' : '');
+    const labelColor = spec.catAxisLabelColor || '#334155';
+    const valueColor = spec.dataLabelColor || '#0F172A';
+    const legendColor = spec.legendColor || '#334155';
 
     container.style.position = 'relative';
     container.style.display = 'flex';
@@ -57,10 +70,11 @@
           acc += frac;
           const col = colors[i % colors.length];
           const pct = Math.round(frac * 100);
+          const dashValue = staticMode ? `${dash.toFixed(2)} ${circ.toFixed(2)}` : `0 ${circ}`;
           return `<circle class="ss-svg-ring-seg" cx="110" cy="104" r="${rad}" fill="none" stroke="${col}"
-            stroke-width="${strokeW}" stroke-dasharray="0 ${circ}" data-target-dash="${dash.toFixed(2)} ${circ.toFixed(2)}"
+            stroke-width="${strokeW}" stroke-dasharray="${dashValue}" data-target-dash="${dash.toFixed(2)} ${circ.toFixed(2)}"
             stroke-dashoffset="${offset.toFixed(2)}" transform="rotate(-90 110 104)"
-            style="transition: stroke-dasharray 0.9s cubic-bezier(0.22, 1, 0.36, 1) ${i * 110}ms, filter 0.2s ease; cursor:pointer;">
+            style="${staticMode ? '' : `transition: stroke-dasharray 0.9s cubic-bezier(0.22, 1, 0.36, 1) ${i * 110}ms, filter 0.2s ease; `}cursor:pointer;">
             <title>${categories[i] || ''}: ${val} (${pct}%)</title>
           </circle>`;
         })
@@ -68,15 +82,15 @@
 
       const centerHtml =
         type === 'doughnut' && spec.centerLabel
-          ? `<div style="position:absolute; left:0; right:0; top:0; bottom:${spec.showLegend !== false ? '28px' : '0'}; display:flex; flex-direction:column; align-items:center; justify-content:center; pointer-events:none;">
-               <span class="kpi-val" style="font-size:24px; font-weight:800; color:${colors[0]}; line-height:1.15;">${spec.centerLabel}</span>
-               ${spec.centerSubLabel ? `<span style="font-size:11.5px; color:#64748B; margin-top:2px;">${spec.centerSubLabel}</span>` : ''}
+          ? `<div style="position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; pointer-events:none; text-align:center;">
+               <span class="kpi-val" style="font-size:${Math.min(24, spec.centerLabelSize || 22)}px; font-weight:800; color:${spec.centerLabelColor || colors[0]}; line-height:1.12;">${spec.centerLabel}</span>
+               ${spec.centerSubLabel ? `<span style="font-size:11.5px; color:${legendColor}; opacity:0.8; margin-top:2px;">${spec.centerSubLabel}</span>` : ''}
              </div>`
           : '';
 
       const legendHtml =
         spec.showLegend !== false
-          ? `<div style="display:flex; flex-wrap:wrap; justify-content:center; gap:10px 16px; font-size:11.5px; color:#334155; padding-top:4px;">
+          ? `<div style="display:flex; flex-wrap:wrap; justify-content:center; gap:6px 14px; font-size:12px; color:${legendColor}; padding-top:6px;">
               ${categories
                 .map(
                   (cat, i) =>
@@ -89,8 +103,8 @@
           : '';
 
       container.innerHTML = `
-        <div style="position:relative; flex:1; display:flex; align-items:center; justify-content:center; min-height:175px;">
-          <svg viewBox="0 0 220 208" style="width:100%; max-height:205px; overflow:visible;">${slicesSvg}</svg>
+        <div style="position:relative; flex:1; min-height:0; display:flex; align-items:center; justify-content:center;">
+          <svg viewBox="0 0 220 208" style="width:100%; height:100%; max-height:205px; overflow:visible;">${slicesSvg}</svg>
           ${centerHtml}
         </div>
         ${legendHtml}
@@ -106,17 +120,18 @@
         .map((cat, i) => {
           const v = vals[i] ?? 0;
           const pct = Math.max(2, Math.min(100, (v / maxVal) * 100));
+          const wStyle = staticMode ? `${pct.toFixed(1)}%` : '0%';
           return `
-            <div style="display:grid; grid-template-columns: 128px 1fr 56px; align-items:center; gap:10px; font-size:12px;">
-              <span style="color:#334155; font-weight:600; text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${cat}</span>
-              <div style="height:22px; background:#F1F5F9; border-radius:6px; overflow:hidden; position:relative;">
-                <div class="ss-svg-hbar" data-target-w="${pct.toFixed(1)}%" style="width:0%; height:100%; background:linear-gradient(90deg, ${barCol}, #38BDF8); border-radius:6px; transition: width 0.78s cubic-bezier(0.16, 1, 0.3, 1) ${i * 95}ms;"></div>
+            <div style="display:grid; grid-template-columns: 148px 1fr 64px; align-items:center; gap:10px; font-size:13px;">
+              <span style="color:${labelColor}; font-weight:600; text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${cat}</span>
+              <div style="height:22px; background:rgba(148,163,184,0.18); border-radius:5px; overflow:hidden; position:relative;">
+                <div class="ss-svg-hbar" data-target-w="${pct.toFixed(1)}%" style="width:${wStyle}; height:100%; background:${barCol}; border-radius:5px; ${staticMode ? '' : `transition: width 0.78s cubic-bezier(0.16, 1, 0.3, 1) ${i * 95}ms;`}"></div>
               </div>
-              <span class="kpi-val" style="font-size:12.5px; font-weight:800; color:#0F172A;">${v.toLocaleString()}</span>
+              <span class="kpi-val" style="font-size:13px; font-weight:800; color:${valueColor};">${v.toLocaleString()}${suffix}</span>
             </div>`;
         })
         .join('');
-      container.innerHTML = `<div style="display:flex; flex-direction:column; justify-content:space-around; flex:1; gap:10px; padding:8px 4px;">${rowsHtml}</div>`;
+      container.innerHTML = `<div style="display:flex; flex-direction:column; justify-content:space-around; flex:1; gap:10px; padding:6px 4px;">${rowsHtml}</div>`;
       return;
     }
 
@@ -128,21 +143,30 @@
           .map((s, sIdx) => {
             const v = Number((s.values || [])[cIdx]) || 0;
             const hPct = Math.max(3, (v / maxV) * 100);
+            const hStyle = staticMode ? `${hPct.toFixed(1)}%` : '0%';
             const col = s.color || colors[sIdx % colors.length];
-            return `<div style="display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%; flex:1; max-width:34px;">
-              <span style="font-size:10.5px; font-weight:700; color:#334155; margin-bottom:3px;">${v}</span>
-              <div class="ss-svg-vbar" data-target-h="${hPct.toFixed(1)}%" style="width:100%; height:0%; background:${col}; border-radius:5px 5px 0 0; transition:height 0.75s cubic-bezier(0.16, 1, 0.3, 1) ${cIdx * 80}ms;"></div>
+            return `<div style="display:flex; flex-direction:column; align-items:center; justify-content:flex-end; height:100%; flex:1; max-width:46px;">
+              <span style="font-size:12px; font-weight:700; color:${valueColor}; margin-bottom:4px;">${v.toLocaleString()}${suffix}</span>
+              <div class="ss-svg-vbar" data-target-h="${hPct.toFixed(1)}%" style="width:100%; height:${hStyle}; background:${col}; border-radius:5px 5px 0 0; ${staticMode ? '' : `transition:height 0.75s cubic-bezier(0.16, 1, 0.3, 1) ${cIdx * 80}ms;`}"></div>
             </div>`;
           })
           .join('');
         return `<div style="display:flex; flex-direction:column; align-items:center; flex:1; height:100%;">
-          <div style="display:flex; align-items:flex-end; justify-content:center; gap:5px; flex:1; width:100%; border-bottom:1px solid #CBD5E1; padding:0 4px;">${bars}</div>
-          <span style="font-size:11px; color:#475569; margin-top:6px; text-align:center;">${cat}</span>
+          <div style="display:flex; align-items:flex-end; justify-content:center; gap:6px; flex:1; width:100%; border-bottom:1px solid rgba(148,163,184,0.45); padding:0 6px;">${bars}</div>
+          <span style="font-size:12.5px; color:${labelColor}; margin-top:6px; text-align:center;">${cat}</span>
         </div>`;
       })
       .join('');
-    container.innerHTML = `<div style="display:flex; align-items:stretch; justify-content:space-around; gap:10px; flex:1; padding:12px 6px 4px;">${colsHtml}</div>`;
+    container.innerHTML = `<div style="display:flex; align-items:stretch; justify-content:space-around; gap:12px; flex:1; padding:10px 6px 4px;">${colsHtml}</div>`;
   }
+
+  window.__slideStudioRenderChartsStatic = function (root) {
+    const scope = root || document;
+    scope.querySelectorAll('[data-ppt-chart]').forEach((el) => buildInteractiveChartSvg(el, true));
+  };
+
+  const params = new URLSearchParams(window.location.search || '');
+  if (params.get('export') === '1' || window.__H2P_EXPORT__) return;
 
   function triggerChartAnimations(slideEl) {
     slideEl.querySelectorAll('.ss-svg-ring-seg').forEach((seg) => {
@@ -176,7 +200,7 @@
     if (slides.length === 0) return;
 
     // 渲染所有 HTML 动态交互图表
-    document.querySelectorAll('[data-ppt-chart]').forEach(buildInteractiveChartSvg);
+    document.querySelectorAll('[data-ppt-chart]').forEach((el) => buildInteractiveChartSvg(el, false));
 
     const style = document.createElement('style');
     style.id = '__ss_player_style';

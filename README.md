@@ -1,4 +1,4 @@
-# `dsh-plugin-slide-studio` (v2.0.0) — DeepSeek Harness (`dsh`) 专属双栖演示文稿插件
+# `dsh-plugin-slide-studio` (v2.1.0) — DeepSeek Harness (`dsh`) 专属双栖演示文稿插件
 
 专为本地 **[DeepSeek Harness (`@deepseek-ai/dsh`)](https://github.com/deepseek-ai/deepseek-harness)** 打造的 **Cordis 原生插件 + 内嵌技能包**。
 
@@ -6,7 +6,24 @@
 
 ---
 
-## ✨ v2.0.0 核心升级亮点
+## ✨ v2.1.0 核心升级亮点
+
+1. **DSH 会话集成与多模型兼容性**：
+   - 接入 DSH `workingDirectory` 服务，相对路径按当前会话目录解析，并传递 `execution.signal` 中止信号；
+   - 容忍多模型传入的字符串数字、布尔值与整数页键等弱类型参数；补充非视觉模型的结构化体检与预览交付指引；
+   - `officePreview` 在本次新建的 PowerPoint COM 实例完成渲染后自动退出并释放引用，避免预览进程残留，同时保留用户原有 PowerPoint 会话。
+2. **HTML → PPT 文本边界与原生图表修复**：
+   - 修复 `<li>` 二次缩进、列表压行及文本框越出卡片右边界；
+   - 圆环图通过 `<c:manualLayout>` 锁定绘图区并对齐中心文字，宽容器中的多项图例自动适配至右侧；
+   - 横条图保持从上到下的原始顺序，保留小数与单位格式；兼容扁平 `{labels, values}` 图表数据；
+   - 默认预览图 `contact-sheet.png` 静态绘制图表，避免导出模式下出现空白图表区域。
+3. **内置高定杂志版式组件库**：
+   - 新增 `.split-stage`、`.compare-stack`、`.tier-grid`、`.stat-band`、`.quote-block` 与 `.media-split`，覆盖分屏舞台、比较条带、阶梯色卡、指标横带、引语与图文分栏；
+   - 调用 `slide_studio_guide({ section: "layouts" })` 即可获取版式示例，与现有四套视觉世界和逐页建稿流程配合使用。
+
+---
+
+## v2.0.0 基础能力
 
 1. **纯 Node.js 零 Python 光学镜头与自由原语 Morph 引擎**：
    - 仅依赖 `pptxgenjs`、`playwright-core`、`jszip` 三个纯 JS 包，无需 Python / Pillow / lxml；
@@ -62,7 +79,7 @@ npx dsh-slide-studio install-skill --target ./.agents/skills/slide-studio
 
 | 类型 | 标识符 | 作用说明 |
 | :--- | :--- | :--- |
-| **Tool** | `slide_studio_guide` | 按需返回 4 套视觉世界、光学/自由原语转场、原生图表或原生 SVG 示例，避免上下文冗余 |
+| **Tool** | `slide_studio_guide` | 按需返回 4 套视觉世界、高定杂志版式（`layouts`）、光学/自由原语转场、原生图表或原生 SVG 示例，避免上下文冗余 |
 | **Tool** | `slide_studio_draft` | 按页创建、列出、修补和删除演示稿草稿（`init` / `upsert_slide` / `remove_slide` / `list`），彻底防止长 HTML 截断 |
 | **Tool** | `slide_studio_media` | 免密检索公开配图，并按目标宽高裁切保存为本地 PNG |
 | **Tool** | `slide_studio_render` | 接收 `draftDir`、`htmlPath` 或 `html`，导出可编辑 `.pptx` + 离线 `*-web.html` + `contact-sheet.png`（可选 `officePreview`），并返回结构化逐页体检报告 |

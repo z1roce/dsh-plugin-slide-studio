@@ -284,7 +284,11 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
         return;
       }
       const labels = spec?.categories ?? spec?.labels;
-      const series = spec?.series;
+      let series = spec?.series;
+      if ((!Array.isArray(series) || !series.length) && Array.isArray(spec?.values)) {
+        series = [{ name: spec.seriesName || spec.title || '数据', values: spec.values }];
+        spec = { ...spec, series };
+      }
       if (!Array.isArray(labels) || !labels.length || !Array.isArray(series) || !series.length ||
           series.some((item) => !Array.isArray(item?.values) || item.values.length !== labels.length ||
             item.values.some((value) => value !== null && !Number.isFinite(value)))) {
@@ -512,8 +516,24 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
         }
       }
 
-      // 计算右侧同排兄弟元素的安全边界，防止左对齐单行扩展宽度擦碰右侧徽章/编号
-      let maxRightPx = 1276;
+      // 计算祖先视觉容器（卡片/面板/条带等）内边界 + 同排右侧兄弟元素边界，防止文本框在 PowerPoint 中扩宽冲出卡片右边框
+      let containerLeftPx = 4;
+      let containerRightPx = 1276;
+      let anc = el.parentElement;
+      while (anc && anc !== slideEl) {
+        const acs = window.getComputedStyle(anc);
+        if (hasOwnVisualBox(anc) || acs.overflowX === 'hidden' || acs.overflowX === 'clip') {
+          const ar = toRelRect(anc.getBoundingClientRect());
+          const aLeft = ar.x + (parseFloat(acs.borderLeftWidth) || 0) + (parseFloat(acs.paddingLeft) || 0);
+          const aRight = ar.right - (parseFloat(acs.borderRightWidth) || 0) - (parseFloat(acs.paddingRight) || 0);
+          if (aRight > aLeft + 12) {
+            containerLeftPx = Math.max(containerLeftPx, aLeft);
+            containerRightPx = Math.min(containerRightPx, aRight);
+          }
+        }
+        anc = anc.parentElement;
+      }
+      let maxRightPx = Math.min(1276, containerRightPx + 3);
       if (el.parentElement) {
         for (const sib of el.parentElement.children) {
           if (sib === el || !isVisible(sib)) continue;
@@ -558,6 +578,8 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
         inkRect,
         contentBox,
         elRect,
+        containerLeftPx,
+        containerRightPx,
         maxRightPx,
         align,
         fontSizePx,
@@ -567,6 +589,7 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
         isListItem,
         hyperlink,
         singleLine: !plainText.includes('\n') && inkRect.height <= lineHeightPx * 1.45,
+        isCaption: Boolean(el.closest('.story-kicker, .story-foot, .stat-note, .tier-meta, .quote-author, figcaption, caption, small')),
       });
     };
 
@@ -754,9 +777,10 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
         }
       }
 
-      // 检查大型卡片是否存在严重纵向空洞
+      // 检查大型卡片是否存在严重纵向空洞（排除刻意留白的杂志级分屏舞台与阶梯色卡）
       const bigCards = Array.from(slideEl.querySelectorAll('.card, div, article')).filter((el) => {
         if (!isVisible(el) || el === slideEl || el.classList.contains('slide-body')) return false;
+        if (el.matches('.stage-dark, .stage-light, .tier-card, .split-stage')) return false;
         if (!hasOwnVisualBox(el)) return false;
         const r = el.getBoundingClientRect();
         return r.height >= 330 && r.width >= 360 && r.width <= 1200 && el.children.length >= 2;
@@ -1085,6 +1109,7 @@ function addExtractedTextBlock(pptSlide, block) {
     runs,
     inkRect,
     contentBox,
+    containerLeftPx = 4,
     maxRightPx = SLIDE_W - 4,
     align,
     fontSizePx,
@@ -1099,19 +1124,28 @@ function addExtractedTextBlock(pptSlide, block) {
 
   let xPx;
   let wPx;
+  let listMarkerGapPx = 0;
   if (align === 'center') {
     const cx = inkRect.x + inkRect.width / 2;
-    wPx = Math.max(contentBox.width, inkRect.width) + 26;
+    wPx = Math.max(contentBox.width, inkRect.width) + 20;
     xPx = cx - wPx / 2;
   } else if (align === 'right') {
-    const rx = contentBox.x + contentBox.width;
-    wPx = Math.max(contentBox.width, inkRect.width) + 20;
-    xPx = rx - wPx;
+    const rx = Math.min(maxRightPx, contentBox.x + contentBox.width);
+    wPx = Math.max(contentBox.width, inkRect.width) + 14;
+    xPx = Math.max(containerLeftPx, rx - wPx);
   } else {
     xPx = inkRect.x;
-    const extraW = preservePre ? 28 : 20;
-    const desiredW = Math.max(contentBox.width - (inkRect.x - contentBox.x), inkRect.width) + extraW;
-    wPx = Math.max(inkRect.width + 4, Math.min(maxRightPx - xPx, SLIDE_W - 4 - xPx, desiredW));
+    if (isListItem) {
+      const targetGap = Math.round(Math.max(12, Math.min(20, fontSizePx * 0.92)));
+      const availableLeft = Math.max(0, inkRect.x - Math.max(4, containerLeftPx - 2));
+      listMarkerGapPx = availableLeft >= 8 ? Math.min(targetGap, availableLeft) : 0;
+      xPx = inkRect.x - listMarkerGapPx;
+    }
+    const extraW = preservePre ? 24 : singleLine ? 14 : 6;
+    const contentAvailW = contentBox.width - (inkRect.x - contentBox.x);
+    const desiredW = Math.max(contentAvailW, inkRect.width) + listMarkerGapPx + extraW;
+    const hardMaxW = Math.max(16, Math.min(maxRightPx, SLIDE_W - 4) - xPx);
+    wPx = Math.min(hardMaxW, Math.max(inkRect.width + listMarkerGapPx + 2, desiredW));
   }
 
   let yPx;
@@ -1208,13 +1242,16 @@ function addExtractedTextBlock(pptSlide, block) {
   }
 
   if (isListItem && pptRuns.length > 0 && !pptRuns[0].options?.bullet) {
-    pptRuns[0].options.bullet = true;
+    const indentPt = listMarkerGapPx >= 8
+      ? Number((listMarkerGapPx * 0.75).toFixed(1))
+      : Number(Math.max(9, Math.min(13, baseFontPt * 0.85)).toFixed(1));
+    pptRuns[0].options.bullet = { indent: indentPt };
   }
 
   const lineRatio = lineHeightPx / fontSizePx;
   const lineSpacingMultiple = singleLine
     ? undefined
-    : Number(Math.min(1.65, Math.max(0.92, lineRatio / 1.24)).toFixed(2));
+    : Number(Math.min(1.65, Math.max(1.0, lineRatio / 1.14)).toFixed(2));
 
   const textOpts = {
     objectName: block.objectName,
@@ -1302,7 +1339,17 @@ function addExtractedChart(pres, pptSlide, chartItem) {
       : ['2563EB', 'F59E0B', '0EA5E9', '8B5CF6', 'EC4899', '14B8A6'];
 
   const showLegend = spec.showLegend ?? (isRadial ? categories.length > 1 : rawSeries.length > 1);
-  const legendPos = spec.legendPos || 'b';
+  // 宽而矮的容器承载 4 项以上环形图时，自动采用右侧图例，避免底部多行图例挤压圆环并遮挡中心字
+  const autoRightLegend =
+    isRadial &&
+    !spec.legendPos &&
+    showLegend &&
+    categories.length >= 4 &&
+    rect.width >= rect.height * 1.35;
+  const legendPos = spec.legendPos || (autoRightLegend ? 'r' : 'b');
+  const adaptiveLegendPt =
+    spec.legendFontSize ||
+    (isRadial && showLegend && (rect.height < 235 || categories.length >= 4) ? 11 : 13);
 
   const opts = {
     x: pxToIn(rect.x),
@@ -1319,12 +1366,12 @@ function addExtractedChart(pres, pptSlide, chartItem) {
     showLegend,
     legendPos,
     legendFontFace: fontFace,
-    legendFontSize: spec.legendFontSize || 13,
+    legendFontSize: adaptiveLegendPt,
     legendColor: spec.legendColor ? parseCssColor(spec.legendColor).hex : '334155',
     showValue: spec.showPercent ? false : (spec.showValue ?? true),
     showPercent: Boolean(spec.showPercent),
     dataLabelFontFace: fontFace,
-    dataLabelFontSize: spec.dataLabelFontSize || 14,
+    dataLabelFontSize: spec.dataLabelFontSize || (isRadial && rect.height < 210 ? 11 : 14),
     dataLabelFontBold: true,
     dataLabelColor: spec.dataLabelColor ? parseCssColor(spec.dataLabelColor).hex : '141413',
     catAxisLabelFontFace: fontFace,
@@ -1339,6 +1386,7 @@ function addExtractedChart(pres, pptSlide, chartItem) {
 
   if (spec.type === 'horizontalBar' || spec.barDir === 'bar') {
     opts.barDir = 'bar';
+    opts.catAxisOrientation = spec.catAxisOrientation || 'maxMin';
   } else if (chartType === pres.charts.BAR) {
     opts.barDir = 'col';
   }
@@ -1346,23 +1394,74 @@ function addExtractedChart(pres, pptSlide, chartItem) {
   if (chartType === pres.charts.DOUGHNUT) opts.holeSize = spec.holeSize || 62;
   if (spec.dataLabelPosition) opts.dataLabelPosition = spec.dataLabelPosition;
   if (spec.lineSmooth !== undefined) opts.lineSmooth = Boolean(spec.lineSmooth);
+  if (spec.dataLabelFormatCode) {
+    opts.dataLabelFormatCode = spec.dataLabelFormatCode;
+  } else if (!isRadial && opts.showValue && !opts.showPercent) {
+    const allNums = rawSeries.flatMap((s) => (s.values || []).filter((v) => typeof v === 'number' && Number.isFinite(v)));
+    const hasDecimal = allNums.some((v) => Math.abs(v - Math.round(v)) > 0.005);
+    const suffix = typeof spec.valueSuffix === 'string' && spec.valueSuffix
+      ? `"${spec.valueSuffix.replace(/"/g, '')}"`
+      : '';
+    if (hasDecimal || suffix) {
+      opts.dataLabelFormatCode = `${hasDecimal ? '#,##0.0' : '#,##0'}${suffix}`;
+    }
+  }
+
+  // 圆环图精确锁定 plotArea，避免多行图例把圆环推高后与 centerLabel 错位叠字
+  let radialLayout = null;
+  if (chartType === pres.charts.DOUGHNUT && spec.centerLabel) {
+    const legFontPt = opts.legendFontSize || 13;
+    let legendFrac = 0;
+    if (showLegend && (legendPos === 'b' || legendPos === 't')) {
+      const avgLabelUnits = categories.length
+        ? categories.reduce((acc, c) => acc + [...String(c || '')].reduce((s, ch) => s + (/[\u4e00-\u9fff]/.test(ch) ? 1.0 : 0.6), 0), 0) / categories.length
+        : 6;
+      const itemW = Math.max(76, avgLabelUnits * (legFontPt / 0.75) * 1.08 + 34);
+      const perRow = Math.max(1, Math.floor(Math.max(120, rect.width - 20) / itemW));
+      const legendRows = Math.min(4, Math.ceil(Math.max(1, categories.length) / perRow));
+      const estLegendPx = legendRows * Math.max(20, (legFontPt / 0.75) * 1.55) + 14;
+      legendFrac = Math.min(0.46, Math.max(0.16, estLegendPx / Math.max(120, rect.height)));
+    }
+    const titleFrac = spec.title ? Math.min(0.18, 28 / Math.max(120, rect.height)) : 0.04;
+    const plotTop = titleFrac + (showLegend && legendPos === 't' ? legendFrac : 0);
+    const plotBottom = showLegend && legendPos === 'b' ? legendFrac : 0.05;
+    const plotH = Math.max(0.42, 1 - plotTop - plotBottom);
+    const plotW = showLegend && (legendPos === 'l' || legendPos === 'r') ? 0.48 : 0.90;
+    const plotX = showLegend && legendPos === 'l' ? 0.48 : showLegend && legendPos === 'r' ? 0.03 : (1 - plotW) / 2;
+    radialLayout = {
+      x: Number(plotX.toFixed(3)),
+      y: Number(plotTop.toFixed(3)),
+      w: Number(plotW.toFixed(3)),
+      h: Number(plotH.toFixed(3)),
+    };
+    opts.layout = radialLayout;
+  }
 
   pptSlide.addChart(chartType, chartData, opts);
 
-  // 原生圆环中心 KPI 标注框（自动扣除底部/顶部图例高度居中对齐，彻底避免手写绝对定位压在环上）
-  if (chartType === pres.charts.DOUGHNUT && spec.centerLabel) {
-    const legendOffsetY = showLegend ? (legendPos === 'b' ? -15 : legendPos === 't' ? 15 : 0) : 0;
-    const titleOffsetY = spec.title ? 12 : 0;
-    const cx = rect.x + rect.width / 2;
-    const cy = rect.y + rect.height / 2 + legendOffsetY + titleOffsetY;
-    const boxW = Math.min(160, rect.width * 0.44);
-    const boxH = 68;
+  // 原生圆环中心 KPI 标注框（严格对齐锁定后的 plotArea 几何中心，并按内洞直径动态夹紧字号）
+  if (chartType === pres.charts.DOUGHNUT && spec.centerLabel && radialLayout) {
+    const plotWPx = radialLayout.w * rect.width;
+    const plotHPx = radialLayout.h * rect.height;
+    const cx = rect.x + (radialLayout.x + radialLayout.w / 2) * rect.width;
+    const cy = rect.y + (radialLayout.y + radialLayout.h / 2) * rect.height;
+    const outerDiamPx = Math.min(plotWPx, plotHPx);
+    const innerDiamPx = outerDiamPx * ((opts.holeSize || 62) / 100);
+    const boxW = Math.max(48, Math.min(180, innerDiamPx * 0.92));
+    const boxH = Math.max(36, Math.min(96, innerDiamPx * 0.86));
+
+    const labelStr = String(spec.centerLabel);
+    const labelUnits = [...labelStr].reduce((s, ch) => s + (/[\u4e00-\u9fff]/.test(ch) ? 1.0 : 0.62), 0);
+    const maxMainByWidthPt = ((innerDiamPx * 0.82) / Math.max(1.5, labelUnits)) * 0.75;
+    const maxMainByHeightPt = innerDiamPx * (spec.centerSubLabel ? 0.25 : 0.32) * 0.75;
+    const mainFontPt = Number(Math.max(10, Math.min(spec.centerLabelSize || 20, maxMainByWidthPt, maxMainByHeightPt)).toFixed(1));
+
     const centerRuns = [
       {
-        text: String(spec.centerLabel),
+        text: labelStr,
         options: {
           fontFace,
-          fontSize: spec.centerLabelSize || 20,
+          fontSize: mainFontPt,
           bold: true,
           color: spec.centerLabelColor ? parseCssColor(spec.centerLabelColor).hex : resolvedColors[0] || '1E3A8A',
           breakLine: Boolean(spec.centerSubLabel),
@@ -1370,13 +1469,17 @@ function addExtractedChart(pres, pptSlide, chartItem) {
       },
     ];
     if (spec.centerSubLabel) {
+      const subStr = String(spec.centerSubLabel);
+      const subUnits = [...subStr].reduce((s, ch) => s + (/[\u4e00-\u9fff]/.test(ch) ? 1.0 : 0.6), 0);
+      const maxSubByWidthPt = ((innerDiamPx * 0.86) / Math.max(2.0, subUnits)) * 0.75;
+      const subFontPt = Number(Math.max(8.5, Math.min(spec.centerSubLabelSize || 13.5, mainFontPt * 0.62, maxSubByWidthPt)).toFixed(1));
       centerRuns.push({
-        text: String(spec.centerSubLabel),
+        text: subStr,
         options: {
           fontFace,
-          fontSize: spec.centerSubLabelSize || 13.5,
+          fontSize: subFontPt,
           bold: false,
-          color: '64748B',
+          color: spec.legendColor ? parseCssColor(spec.legendColor).hex : '64748B',
         },
       });
     }
@@ -1413,15 +1516,18 @@ export async function convertHtmlToPptx({
   tileWidth = 600,
   allowPetrolGreen = false,
   animate = 'auto',
+  cwd = process.cwd(),
+  signal = null,
 } = {}) {
+  signal?.throwIfAborted?.();
   if (!outputPptxPath) {
     throw new Error('缺少必填参数 outputPptxPath');
   }
-  const absOut = expandUserPath(outputPptxPath);
+  const absOut = expandUserPath(outputPptxPath, cwd);
   await fs.mkdir(path.dirname(absOut), { recursive: true });
 
   let tempSourceHtml = null;
-  let absHtml = htmlPath ? expandUserPath(htmlPath) : null;
+  let absHtml = htmlPath ? expandUserPath(htmlPath, cwd) : null;
   if (typeof html === 'string' && html.trim().length > 0) {
     if (!absHtml) {
       tempSourceHtml = path.join(path.dirname(absOut), `.${path.basename(absOut, '.pptx')}.source.tmp.html`);
@@ -1439,10 +1545,10 @@ export async function convertHtmlToPptx({
     standaloneHtmlPath === false
       ? null
       : standaloneHtmlPath
-        ? expandUserPath(standaloneHtmlPath)
+        ? expandUserPath(standaloneHtmlPath, cwd)
         : path.join(path.dirname(absOut), `${path.basename(absOut, path.extname(absOut))}-web.html`);
 
-  const absPreviewDir = expandUserPath(previewDir || path.join(path.dirname(absOut), 'previews'));
+  const absPreviewDir = expandUserPath(previewDir || path.join(path.dirname(absOut), 'previews'), cwd);
   const animateMode = animate === false || animate === 'none' ? 'none' : 'auto';
   const skillAssetsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets');
   const baseCssPath = path.join(skillAssetsDir, 'slide-base.css');
@@ -1456,6 +1562,10 @@ export async function convertHtmlToPptx({
     headless: true,
     args: ['--no-sandbox', '--disable-gpu', '--font-render-hinting=medium'],
   });
+  const onAbort = () => {
+    browser.close().catch(() => {});
+  };
+  signal?.addEventListener?.('abort', onAbort, { once: true });
 
   const allIssues = [];
   let slideSpecs = [];
@@ -1505,6 +1615,7 @@ export async function convertHtmlToPptx({
     }
 
     for (let i = 0; i < slideCount; i += 1) {
+      signal?.throwIfAborted?.();
       const spec = await extractSlideDomSpec(page, i, allowPetrolGreen, animateMode);
       const vectors = await page.evaluate(collectNativeSvg, i);
       spec.nativeSvg = vectors.objects;
@@ -1523,6 +1634,21 @@ export async function convertHtmlToPptx({
       if (spec.preflightIssues.some((x) => x.severity === 'error')) {
         backdrops.push(null);
         continue;
+      }
+
+      // 在截取整页预览图前先将当前页的 [data-ppt-chart] 静态绘出，避免 contact-sheet 出现图表大白板
+      if (spec.charts.length > 0 && playerJsText) {
+        await page.evaluate(({ idx, scriptBody }) => {
+          if (typeof window.__slideStudioRenderChartsStatic !== 'function') {
+            const s = document.createElement('script');
+            s.textContent = scriptBody;
+            document.head.appendChild(s);
+          }
+          const slideEl = Array.from(document.querySelectorAll('section.slide, .slide'))[idx];
+          if (slideEl && typeof window.__slideStudioRenderChartsStatic === 'function') {
+            window.__slideStudioRenderChartsStatic(slideEl);
+          }
+        }, { idx: i, scriptBody: playerJsText });
       }
 
       const fullLoc = page.locator('section.slide, .slide').nth(i);
@@ -1911,7 +2037,8 @@ export async function convertHtmlToPptx({
       issues: allIssues,
     };
   } finally {
-    await browser.close();
+    signal?.removeEventListener?.('abort', onAbort);
+    await browser.close().catch(() => {});
     if (tempSourceHtml) await fs.rm(tempSourceHtml, { force: true }).catch(() => {});
   }
 }

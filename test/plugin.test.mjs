@@ -81,6 +81,52 @@ test('slide_studio_guide returns on-demand guidance for all worlds, transitions,
   const svg = await guide.execute({ section: 'svg' });
   assert.match(svg, /svg data-ppt-native/);
   assert.match(svg, /data-from=/);
+
+  const layouts = await guide.execute({ section: 'layouts' });
+  assert.match(layouts, /split-stage/);
+  assert.match(layouts, /compare-row--hero/);
+  assert.match(layouts, /tier-grid/);
+});
+
+test('resolves relative paths against DSH workingDirectory service instead of process.cwd()', async (t) => {
+  const sessionDir = await fs.mkdtemp(path.join(os.tmpdir(), 'slide-studio-dsh-cwd-'));
+  t.after(() => fs.rm(sessionDir, { recursive: true, force: true }));
+  const tools = new Map();
+  const ctx = {
+    tools: { register(spec) { tools.set(spec.name, spec); } },
+    inject(deps, cb) {
+      if (deps.includes('workingDirectory')) {
+        cb({
+          workingDirectory: {
+            async ensure(agent) {
+              assert.equal(agent.id, 'session-agent');
+              return sessionDir;
+            },
+          },
+        });
+      }
+    },
+  };
+  apply(ctx, { enabled: true });
+
+  const draft = tools.get('slide_studio_draft');
+  const render = tools.get('slide_studio_render');
+  const exec = { agent: { id: 'session-agent' } };
+
+  const initRes = JSON.parse(await draft.execute({ action: 'init', draftDir: 'my-draft', title: '工作目录测试', world: 'editorial-print' }, exec));
+  assert.equal(initRes.draftDir, path.join(sessionDir, 'my-draft'));
+
+  await draft.execute({
+    action: 'upsert_slide',
+    draftDir: 'my-draft',
+    page: '1.0',
+    html: '<section class="slide opening" data-role="cover" data-notes="验证会话工作目录解析。"><h1>会话目录隔离验证</h1><p class="deck-lead">相对路径应严格落盘到当前会话目录。</p></section>',
+  }, exec);
+
+  const rendered = JSON.parse(await render.execute({ draftDir: 'my-draft', outputPptxPath: 'out/deck.pptx' }, exec));
+  assert.equal(rendered.ok, true, JSON.stringify(rendered.issues));
+  assert.equal(rendered.pptxPath, path.join(sessionDir, 'out', 'deck.pptx'));
+  assert.equal((await fs.stat(path.join(sessionDir, 'out', 'deck.pptx'))).size > 10000, true);
 });
 
 test('slide_studio_draft and slide_studio_render complete incremental authoring and clean audit', async (t) => {

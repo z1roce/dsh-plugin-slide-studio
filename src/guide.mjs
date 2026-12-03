@@ -47,8 +47,18 @@ function transitionGuide(name) {
 
 const chartGuide = [
   '图形必须可追溯到数据。把下列示例数值替换成实测值，在备注说明单位、样本及来源。',
-  '<div style="width:760px;height:360px" data-ppt-chart=\'{"type":"bar","categories":["方案甲","方案乙"],"series":[{"name":"响应时间（毫秒）","values":[84,61],"color":"#1A4BFF"}],"dataLabelFontSize":14,"catAxisLabelFontSize":13,"valAxisLabelFontSize":13}\'></div>',
-  '标签可用 dataLabelColor，坐标轴可用 catAxisLabelColor / valAxisLabelColor。字号单位是 PowerPoint 磅。分项对照可用原生 <table class="data-table">。',
+  '<div style="width:760px;height:340px" data-ppt-chart=\'{"type":"horizontalBar","categories":["核心痛点","常规场景"],"series":[{"name":"占比","values":[75.4,24.6],"color":"#1948D4"}],"valueSuffix":"%","dataLabelFontSize":14,"catAxisLabelFontSize":13,"valAxisLabelFontSize":13}\'></div>',
+  '圆环图支持 {"type":"doughnut","labels":["项A","项B"],"values":[72,28],"colors":["#1948D4","#D6D3CB"],"centerLabel":"72%","centerSubLabel":"核心占比"}，含多行图例时高度建议 >= 250px 或设 legendPos:"r"。暗底请显式设 dataLabelColor / catAxisLabelColor / legendColor。',
+].join('\n');
+
+const layoutGuide = [
+  '避免连续页堆砌同类白底圆角框和冗长圆点列表，交替使用以下高定杂志版式（均已内置于 slide-base.css）：',
+  '1) 左暗右亮破框对比页（适合痛点拆解/竞品对比）：',
+  '<section class="slide story flush" data-notes="左暗场亮核心痛点数据，右纸面用三条横向对比带突出己方方案。"><div class="split-stage"><div class="stage-dark"><div><p class="story-kicker">核心痛点</p><p class="metric">75%</p><p>3,000 人中 2,250 人存在痛点</p></div><div><p><span class="accent-val">65%</span> 常规高频需求</p><p><span class="accent-val">30%</span> 复杂场景需定制</p></div></div><div class="stage-light"><h2>现有方案全部错位，新方案一次打通</h2><div class="compare-stack"><div class="compare-row"><div><h3>旧方案 A</h3><p>门槛高、体验割裂</p></div><span class="compare-val">高成本</span></div><div class="compare-row compare-row--hero"><div><h3>我们的方案</h3><p>安全可控、即来即用、单次低门槛</p></div><span class="compare-val">¥59 / 次</span></div></div></div></div></section>',
+  '2) 三阶质感递进色卡（白 → 暖灰 → 炭黑，适合三阶段路线图/三层方案）：',
+  '<section class="slide story" data-notes="三阶段逐层递增，最后一张炭黑卡锁定终态目标。"><h2>三阶段推进，用实单验证复制能力</h2><div class="tier-grid"><div class="tier-card tier-card--paper"><div><p class="tier-step">01 · 第 1–4 周</p><h3>快闪验证</h3><p>校园周边快闪，收回真实复购与问卷样本。</p></div><div><p class="tier-num">200+</p><p class="tier-meta">有效样本与种子用户</p></div></div><div class="tier-card tier-card--warm"><div><p class="tier-step">02 · 第 5–8 周</p><h3>首店跑通</h3><p>先开核心模块，验证单店月度盈亏平衡。</p></div><div><p class="tier-num">¥4 万</p><p class="tier-meta">单店月度经营盈余</p></div></div><div class="tier-card tier-card--ink"><div><p class="tier-step">03 · 第 9–12 周</p><h3>区域复制</h3><p>标准化 SOP 与团体渠道，扩店至 3–5 家。</p></div><div><p class="tier-num">500 万</p><p class="tier-meta">三年目标年营收</p></div></div></div></section>',
+  '3) 无框落纸指标横带 + 拉页金句（适合市场规模/用户访谈）：',
+  '<section class="slide story" data-notes="先引一句真实用户原话，再落三组核心数据。"><h2>市场规模与用户原声双重印证</h2><div class="quote-block"><p class="quote-text">“要是有一个安全、不被评判的地方能宣泄一下就好了。”</p><p class="quote-author">—— 校园深度访谈记录（2026.09）</p></div><div class="stat-band"><div class="stat-item"><p class="stat-val">2.72万亿</p><p class="stat-label">情绪经济大盘</p><p class="stat-note">2025E，CAGR 约 13.5%</p></div><div class="stat-item"><p class="stat-val">27%</p><p class="stat-label">心理服务年增速</p><p class="stat-note">轻量化线下供给稀缺</p></div><div class="stat-item"><p class="stat-val">4846万</p><p class="stat-label">高校在学规模</p><p class="stat-note">核心高密度首发客群</p></div></div></section>',
 ].join('\n');
 
 const svgGuide = [
@@ -65,18 +75,19 @@ export function getGuide({ world, transition, section } = {}) {
   switch (selected) {
     case 'overview':
       return [
-        '每页 1280×720，保留一个结论和能说明它的证据。正文 20–24px，题注至少 18px；篇幅过长时减字，把论证和出处放进 data-notes。',
+        '每页 1280×720，只保留一个核心结论与 2–3 组硬证据；严禁连续页堆砌同类白底圆角框和密密麻麻圆点列表。正文 20–24px，题注至少 18px；把详尽论证放进 data-notes。',
         ...Object.entries(worlds).map(([key, info]) => key + ' — ' + info.material),
-        '调用 draft(action="init",draftDir,title,world)，再用 upsert_slide 逐页传 page 与 html，最后 render(draftDir,outputPptxPath)。报告含问题页及可修复文本。guide 的 section 可选 world、transition、chart、svg。',
+        '调用 draft(action="init",draftDir,title,world)，再用 upsert_slide 逐页传 page 与 html，最后 render(draftDir,outputPptxPath)。guide 的 section 可选 world、layouts、transition、chart、svg（强烈建议开工前调一次 layouts 获取高定杂志版式）。',
       ].join('\n');
     case 'world': {
       const key = validateWorld(world ?? 'editorial-print');
       return key + ' — ' + worlds[key].material + '\n' + worlds[key].example
-        + '\n后续页面用 <section class="slide story">。h2 是结论，p 是证据摘要，.metric 是大数字，figcaption 是来源。每页按材料选择版式。';
+        + '\n后续页面用 <section class="slide story">，交替选用高定杂志组件：.split-stage（左暗右亮对比）、.compare-stack（横向高亮对比带）、.tier-grid（白/暖灰/炭黑三阶卡）、.stat-band（无框落纸大数）、.media-split（实景图文）与 .quote-block（拉页金句）。调用 section:"layouts" 查看完整 HTML 片段。';
     }
+    case 'layouts': return layoutGuide;
     case 'transition': return transitionGuide(transition);
     case 'chart': return chartGuide;
     case 'svg': return svgGuide;
-    default: throw new Error('section 可选 overview、world、transition、chart、svg。');
+    default: throw new Error('section 可选 overview、world、layouts、transition、chart、svg。');
   }
 }

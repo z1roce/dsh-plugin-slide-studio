@@ -59,3 +59,38 @@ test('reports actionable preflight issues and clears them after local HTML repai
   assert.equal(fixed.error_count,0);
   assert.equal(fixed.warning_count,0);
 });
+
+test('preserves flat doughnut layout, horizontalBar order/decimals, and clamped card/list bounds', async (t) => {
+  const html = `<!doctype html><meta charset="utf-8"><style>*{box-sizing:border-box}
+  .slide{width:1280px;height:720px;position:relative;background:#F6F4EF;color:#141413;padding:44px;font:20px "Microsoft YaHei",Arial}
+  .box{width:460px;padding:18px 20px;background:#fff;border:1px solid #ddd;border-radius:12px}
+  ul{margin:8px 0 0 22px;padding:0} li{margin-bottom:8px;line-height:1.45}
+  </style>
+  <section class="slide" data-notes="验证圆环图、横条图与列表边界。">
+    <div style="display:flex;gap:32px;align-items:flex-start;">
+      <div class="box">
+        <p style="margin:0 0 10px;font-weight:700;">卡片边界与列表测试</p>
+        <ul>
+          <li>第一条较长中文要点测试文本，确认在卡片内精确悬挂缩进且不冲出卡片右边框。</li>
+          <li>第二条要点确认行距自然，不会发生上下压行或错位。</li>
+        </ul>
+      </div>
+      <div style="width:520px;display:flex;flex-direction:column;gap:20px;">
+        <div style="width:520px;height:260px;" data-ppt-chart='{"type":"doughnut","labels":["装修 30%","设备 23%","流动 20%","房租 17%","合规 10%"],"values":[30,23,20,17,10],"colors":["#1948D4","#D97706","#059669","#64748B","#CBD5E1"],"centerLabel":"¥30万","centerSubLabel":"种子轮"}'></div>
+        <div style="width:520px;height:220px;" data-ppt-chart='{"type":"horizontalBar","categories":["第一项","第二项","第三项"],"series":[{"name":"占比","values":[91.67,58.33,66.67],"color":"#1948D4"}],"valueSuffix":"%"}'></div>
+      </div>
+    </div>
+  </section>`;
+  const res = await render(t, html);
+  assert.equal(res.ok, true, JSON.stringify(res.issues));
+  assert.equal(res.pages[0].objects.charts, 2);
+  const zip = await JSZip.loadAsync(await fs.readFile(res.pptxPath));
+  const chartFiles = Object.keys(zip.files).filter((k) => /^ppt\/charts\/chart\d+\.xml$/i.test(k)).sort();
+  assert.equal(chartFiles.length, 2, `charts found: ${JSON.stringify(Object.keys(zip.files).filter((k) => k.includes('chart')))}`);
+  const chartXmls = await Promise.all(chartFiles.map((k) => zip.file(k).async('string')));
+  const doughnutXml = chartXmls.find((x) => x.includes('doughnutChart')) || '';
+  const barXml = chartXmls.find((x) => x.includes('barChart')) || '';
+  assert.match(doughnutXml, /<c:manualLayout>/);
+  assert.match(barXml, /<c:orientation val="maxMin"\/>/);
+  assert.match(barXml, /0\.0&quot;%&quot;|0\.0"%"/);
+});

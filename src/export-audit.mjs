@@ -12,6 +12,7 @@ function collectText(spec) {
       sizes: runs.map((r) => r.fontSizePx * 0.75),
       minRun: runs.reduce((a, b) => a.fontSizePx <= b.fontSizePx ? a : b).text.trim(),
       exempt: block.allowSmall,
+      caption: Boolean(block.isCaption),
     });
   }
   for (const cell of spec.tables.flatMap((t) => t.rows.flat())) {
@@ -50,12 +51,28 @@ export function projectionFindings(spec) {
     const add = (code, tip) => issues.push({ severity: 'warning', page, code, text,
       message: `第 ${page} 页“${text}”为 ${Number(size.toFixed(1))}px（${Number(minPt.toFixed(1))}pt）。${tip}` });
     if (size < 16) add('projection-font-too-small', '精简文字，将标注提高至 18px，正文提高至 20–24px。');
-    else if (!item.chart && item.text.trim().length >= 14 && size < 19) {
+    else if (!item.chart && !item.caption && item.text.trim().length >= 14 && size < 19) {
       add('projection-body-small', '将正文提高至 20–24px，保留论据、数据与结论。');
     }
     const title = item.text.trim();
     if (!item.chart && size <= 16 && (title.match(/[A-Z]/g) || []).length >= 4 && /^[A-Z\d\s·&/\-•.:]+$/.test(title)) {
       add('ai-ui-kicker', '删除重复英文眉标，或将有信息量的内容写入标题。');
+    }
+  }
+  for (const { rect, spec: chart } of spec.charts) {
+    if (chart.type === 'doughnut' && chart.centerLabel) {
+      const labels = chart.categories ?? chart.labels ?? [];
+      const showLegend = chart.showLegend ?? labels.length > 1;
+      const legendPos = chart.legendPos || 'b';
+      if (showLegend && (legendPos === 'b' || legendPos === 't') && rect.height < 210 && labels.length >= 3) {
+        issues.push({
+          severity: 'warning',
+          page,
+          code: 'doughnut-too-cramped',
+          text: String(chart.centerLabel),
+          message: `第 ${page} 页圆环图高度仅 ${Math.round(rect.height)}px 且含 ${labels.length} 项图例，容易挤压中心指标“${chart.centerLabel}”。请将图表高度提高至 240px 以上或改用 legendPos:"r"。`,
+        });
+      }
     }
   }
   return issues;

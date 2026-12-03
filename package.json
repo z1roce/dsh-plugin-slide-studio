@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-slide-studio",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Dual-mode HTML2PPTX presentation studio plugin & skill for DeepSeek Harness (dsh): zero-Python native editable PPTX with optical & custom primitive Morph, native SVG diagrams, projection readability audit, and multi-model draft workflow.",
   "type": "module",
   "main": "./index.js",

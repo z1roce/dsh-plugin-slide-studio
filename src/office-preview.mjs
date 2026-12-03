@@ -17,6 +17,7 @@ const RENDER_PS1 = [
   '$source = (Get-Item -LiteralPath $Deck).FullName',
   '$target = [IO.Path]::GetFullPath($OutDir)',
   '[IO.Directory]::CreateDirectory($target) | Out-Null',
+  '$hadPowerPoint = @(Get-Process -Name POWERPNT -ErrorAction SilentlyContinue).Count -gt 0',
   '$office = New-Object -ComObject PowerPoint.Application',
   '$presentation = $null',
   'try {',
@@ -35,16 +36,19 @@ const RENDER_PS1 = [
   '} finally {',
   '  if ($null -ne $presentation) { try { $presentation.Close() } catch {} }',
   '  if ($null -ne $presentation) { try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($presentation) } catch {} }',
+  '  if (-not $hadPowerPoint) { try { if ($office.Presentations.Count -eq 0) { $office.Quit() } } catch {} }',
   '  try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($office) } catch {}',
+  '  [GC]::Collect(); [GC]::WaitForPendingFinalizers()',
   '}',
 ].join('\n');
 
-export async function renderPowerPointDetailed(pptxPath, outputDir, { width = 1600, cols = 2, tileWidth = 600 } = {}) {
+export async function renderPowerPointDetailed(pptxPath, outputDir, { width = 1600, cols = 2, tileWidth = 600, cwd = process.cwd(), signal = null } = {}) {
+  signal?.throwIfAborted?.();
   if (process.platform !== 'win32') {
     throw new Error('officePreview 仅支持已安装 Microsoft PowerPoint 桌面版的 Windows 环境。');
   }
-  const absPptx = expandUserPath(pptxPath);
-  const absDir = expandUserPath(outputDir);
+  const absPptx = expandUserPath(pptxPath, cwd);
+  const absDir = expandUserPath(outputDir, cwd);
   const slidesDir = path.join(absDir, 'slides');
   await fs.mkdir(slidesDir, { recursive: true });
 
@@ -61,6 +65,7 @@ export async function renderPowerPointDetailed(pptxPath, outputDir, { width = 16
         windowsHide: true,
         timeout: 120000,
         maxBuffer: 8 * 1024 * 1024,
+        signal: signal || undefined,
       }
     );
     stdout = String(res.stdout || '').trim();

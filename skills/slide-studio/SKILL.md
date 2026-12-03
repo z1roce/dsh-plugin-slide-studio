@@ -6,33 +6,32 @@ user-invocable: true
 
 # Slide Studio
 
-## 选版式，定证据
+## 选世界，反模板味
 
-从用户材料提取每页要讲的结论、数字、来源和要展示的物体。把支撑推理与自然讲稿写入页面的 `data-notes`。比较数据优先用原生图表，架构与流程用 `svg[data-ppt-native]`，精确查数用 HTML 表格。
+从用户材料提取每页唯一核心结论、硬核数字与来源，把详尽口语讲稿与备查口径写入 `data-notes`。比较数据用原生图表，架构与流程用 `svg[data-ppt-native]`，精确查数用 HTML 表格。
 
-按题材选择 `world`，可用 `slide_studio_guide({world:"swiss-grid"})` 取得该世界的单页起稿示例。
+开工前先按题材选 `world`，再调用 `slide_studio_guide({section:"layouts"})` 获取内置高定杂志版式：
 
-| 世界 | 适用材料与构图 |
+| 世界 | 适用材料与气质 |
 | --- | --- |
-| editorial-print | 品牌和路演。暖瓷白、浓墨、单一主色，用大幅摄影、跨栏标题、落纸的大数字组织内容。 |
-| swiss-grid | 架构和实验。暖灰、极粗黑字、信号橙，结论、单位和图区围绕共同轴线对齐。 |
-| keynote-black | 光影、硬件和数据揭示。炭黑舞台、纯白主标题，让一个实物或数字占据焦点。 |
-| museum-book | 建筑和人文。宣纸米白、墨色衬线字、朱砂，整幅作品与题注留有距离。 |
+| editorial-print | 品牌、校园消费、创业路演。暖瓷白纸面、浓墨炭黑舞台、单一高亮主色。 |
+| swiss-grid | 工程架构、实验数据。暖灰底、极粗黑字、信号橙，严格左对齐轴线。 |
+| keynote-black | 硬件发布、光影场景、核心揭示。炭黑暗场、纯白大字、琥珀金焦点。 |
+| museum-book | 建筑、人文、策展导读。宣纸米白、墨色衬线、朱砂点睛，留足展墙空白。 |
 
-1280×720 画布上，封面标题 58–76px、内页标题 38–48px、正文 20–24px、标注至少 18px。长句提炼成可讲短语，给图片和文字留足空白。单页保留一个视觉焦点，连续页可在实景、巨型指标、图表与题注之间换节奏。
+### 高定审美红线
+1. **禁止全篇卡片墙**：绝不连续两页都用“白底圆角框 + 细边框 + 密密麻麻 `<ul>` 列表”。交替使用内置高定组件：`.split-stage`（左暗右亮破框舞台）、`.compare-stack`（横向高对比度比较条带，推荐项用 `.compare-row--hero`）、`.tier-grid`（白 → 暖灰 → 炭黑三阶递进色卡）、`.stat-band`（无框落纸大数横带）、`.quote-block`（拉页金句）与 `.media-split`（实景摄影分栏）。
+2. **克制色板与大字反差**：遵循 60/30/10 原则，高饱和主色每页只给 1 个视觉焦点。封面标题 `58–76px`、内页结论标题 `38–46px`、核心数字 `52–88px`、正文 `20–24px`、脚注至少 `18px`。单页控制在 3–4 组短句信息块，留足呼吸空白。
+3. **主动配图或光学转场**：封面与至少 1–2 页关键场景调用 `slide_studio_media` 检索并裁切实景图存到草稿 `./assets/`，或配合 `data-optical`（`orbital-dial` / `aperture-iris` / `parallax-prism` / `cinematic-pan` / `custom`）营造电影级跨页平滑转场。
 
-## 选运动，逐页落盘
+## 逐页建稿，稳态防截断
 
-1. 用空间变化解释内容。例如，连续观察一处细节可用 `aperture-iris`，章节旋转可用 `orbital-dial`，分面观察可用 `parallax-prism`，展开长卷可用 `cinematic-pan`。传 `transition:"custom"` 给 guide 可获得相邻页共用斜切幕布的原语范例。
-2. 调用 `slide_studio_draft`，传 `action:"init"`、`draftDir`、`title` 与 `world`。留出资源目录。需要摄影时可调用 `slide_studio_media` 的 search/fetch，把图片保存到草稿的 assets 子目录；在讲稿中保留来源。
-3. 每次 `upsert_slide` 只传该页的 `page`、`draftDir` 和一整个闭合的 `<section class="slide story" data-notes="…">…</section>`。以草稿目录为基准引用本地图片，如 `./assets/scene.jpg`。重复使用同一页键即可更新该页。
-4. `list` 返回按数字升序排列的页键。键可留空档。用 `remove_slide` 删除指定键，其余页键保持稳定；实际投影页码按排序连续排列。
-5. 需要可编辑图表或节点绑定的连接线时，按需调用 guide 的 `section:"chart"` 或 `section:"svg"`。数据标签默认 14pt，坐标轴默认 13pt。暗底图表显式设置对应的文字颜色。
+1. 调用 `slide_studio_draft`，传 `action:"init"`、`draftDir`、`title` 与 `world`。
+2. 每次 `upsert_slide` 只传 `page`、`draftDir` 和一页完整闭合的 `<section class="slide ...">…</section>`。本地图片以草稿目录为基准引用（如 `./assets/hero.png`）。
+3. 需要可编辑图表或节点绑定连接线时，调用 `slide_studio_guide` 的 `section:"chart"` 或 `section:"svg"`。横条图自动保持从上到下顺序，可用 `valueSuffix:"%"` 保留百分号与小数；圆环图带 `centerLabel` 与多行图例时高度至少 `250px` 或设 `legendPos:"r"`。
 
-## 渲染与修页
+## 渲染体检与验收闭环
 
-调用 `slide_studio_render`，传 `draftDir` 和 `outputPptxPath`。已有完整演示网页时可直接传 `htmlPath` 或 `html`。需要 Windows 桌面 PowerPoint 实机渲染时添加 `officePreview:true`。
-
-阅读返回的 `pages`（页码、字号范围、原生对象）、`morphMatches`（相邻页的同名对象）、`issues`（页码、文本与修复建议）。草稿来源的 `draftPageKeys` 把放映页码映射回页键，例如第 3 页对应数组第三项。对照修复目标页，沿用原键 upsert 后重渲染，检查 error_count 和 warning_count 均为 0。对仍需人工判断的问题如实说明。
-
-核对 `contactSheetPath` 与单页图；若要求实机验收，打开 `officeContactSheetPath`，检查实际 PowerPoint 的字体、裁切和叠放。交付实际生成的 PPTX、离线网页和所需预览路径。
+1. 调用 `slide_studio_render`，传 `draftDir` 和 `outputPptxPath`（Windows 上需要 PowerPoint 实机渲染图时传 `officePreview:true`）。
+2. 仔细阅读返回的 `pages`（字号范围、原生对象统计）、`morphMatches` 与 `issues`（页码、定位文本、修复建议）。按 `draftPageKeys` 反查页键，局部 `upsert_slide` 修复并重渲染，直到 `error_count` 与 `warning_count` 均为 `0`。
+3. **视觉核验（兼容纯文本模型）**：若当前模型支持看图，调用图像读取核验 `contactSheetPath`（或 `officeContactSheetPath`）；**若当前模型不支持图像输入（如 `read_image` 提示不支持），不要重复报错重试**——直接依据零告警的结构化体检报告完成修复，并在 Windows 上开启 `officePreview:true` 一并交付 `officeContactSheetPath` 供用户打开复核。
