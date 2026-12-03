@@ -1,28 +1,34 @@
-# `dsh-plugin-slide-studio` — DeepSeek Harness (`dsh`) 专属双栖演示文稿插件
+# `dsh-plugin-slide-studio` (v2.0.0) — DeepSeek Harness (`dsh`) 专属双栖演示文稿插件
 
-专为在本地电脑安装使用 **[DeepSeek Harness (`@deepseek-ai/dsh`)](https://github.com/deepseek-ai/deepseek-harness)** 的用户量身打造的 **Cordis 原生插件 + 内嵌技能包**。
+专为本地 **[DeepSeek Harness (`@deepseek-ai/dsh`)](https://github.com/deepseek-ai/deepseek-harness)** 打造的 **Cordis 原生插件 + 内嵌技能包**。
 
-针对刚安装完 `dsh` 的**空白环境痛点**（电脑上没有 Python、没有 C++ 编译环境、甚至当前 `dsh` profile 未开启 bash 终端或文件写入工具），本插件采用 **100% 纯 Node.js + 系统自带浏览器（Edge / Chrome）** 架构，通过 `ctx.tools` 与 `ctx.skills` 直接为 `dsh` 注入全闭环 PPT 渲染能力。
-
----
-
-## ✨ 为什么专为 `dsh` 重新设计？
-
-1. **空白 `dsh` 装上即用（自带原生模型工具）**：
-   - 即使你的 `dsh` 没有配置命令行或文件读写工具，模型也可直接把生成的 HTML 源码字符串传给内置工具 `slide_studio_render`，一键在指定路径（如桌面 `~/Desktop/答辩.pptx`）生成双栖成果。
-2. **零 Python 依赖、零原生 C++ 编译依赖**：
-   - `npm install` 仅安装 `pptxgenjs`、`playwright-core`、`jszip` 三个纯 JS 包（3 秒装完，永不卡 `node-gyp` 编译）；
-   - 自动调用系统自带的 **Microsoft Edge**（Windows 10/11 预装）或 **Google Chrome** 完成像素级 DOM 测量、原生 OOXML XML DOM 动画后处理与高清缩略图矩阵合成。
-3. **满血双栖输出（可编辑 `.pptx` + 60fps 独立网页 `.html`）**：
-   - **PowerPoint 端**：原生可编辑富文本、原生数据表 (`<a:tbl>`)、原生图表 (`doughnut` / `pie` / `bar` / `horizontalBar` / `line`)、画布外群组摄像机平滑转场 (`Camera Rig Morph`: 四向拼合 / 视差推镜 / 阶梯升起) 与图表轮盘生长动效；
-   - **网页放映端**：默认同步生成单文件离线 `*-web.html`（内联 CSS/JS 与 Base64 图片），双击即享 5 种 60fps 空间转场、激光笔 (`L`)、提词器 (`N`) 与全屏演示 (`F`)；
-   - **内置质量硬门禁**：自动拦截文字超出 `720px` 画布、元素重叠、未授权暗墨青绿底色与空 `div` 伪造图表，并将精确修复坐标反馈给 DeepSeek 模型自动重排。
+坚持 **100% 纯 Node.js + 系统自带浏览器（Edge / Chrome）**、**零 Python、零 C++ 原生编译依赖**，普通用户 `dsh plugin add` 装完即用；同时全面升级至最新 `slide-studio` 的杂志级视觉美学、原生光学/自由原语 Morph 转场、原生可编辑 SVG 架构图、教室投影字号体检与多模型防截断分步建稿工具链。
 
 ---
 
-## 🚀 极速安装（电脑只需装好 Node.js 18+ 与 `dsh`）
+## ✨ v2.0.0 核心升级亮点
 
-### 方式一：通过 npm 安装（若已发布至 npm 公共源，支持插件市场直接搜索）
+1. **纯 Node.js 零 Python 光学镜头与自由原语 Morph 引擎**：
+   - 仅依赖 `pptxgenjs`、`playwright-core`、`jszip` 三个纯 JS 包，无需 Python / Pillow / lxml；
+   - 支持 4 种经典光学平滑转场模式：`orbital-dial`（同心光学刻度圆环 + 斜交象限线 + 微阴影）、`aperture-iris`（光圈聚焦镜头）、`parallax-prism`（分面视差棱镜）、`cinematic-pan`（宽幅全景推镜）；
+   - 完整支持 **`data-optical="custom"` + `<script type="application/json" data-optical-layers>`** 自由原语编排：支持 PowerPoint 原生几何 `prst`（`parallelogram`、`roundRect`、`ellipse`、`hexagon`、`diamond`、`trapezoid`、`donut` 等）、任意旋转角 `rot`、调节点 `avMap`/`roundAdj`、柔阴影 `shadowOpts`、线性渐变遮罩、自定义转场时长 `data-transition-dur` 及自动 `!!` 跨页 Morph 匹配与等比 `cover` 裁切（`<a:srcRect>`）。
+2. **原生 SVG 架构图与可选 `.pptx` 母版占位符保真填页**：
+   - 支持 `svg[data-ppt-native]` 导出为 PowerPoint 原生可编辑形状、文本框与节点绑定连接线（`<p:cxnSp>` + `<a:stCxn>`/`<a:endCxn>`）；
+   - 内置纯 JS（`jszip`）`.pptx` 母版占位符探查与保真填页模块（`src/template.mjs`）。
+3. **彻底去 AI-UI 味 + 4 套真人级视觉世界 + 教室投影字号硬红线**：
+   - 内置 4 套克制高质感的真人级视觉世界：`editorial-print`（现代品牌杂志画册）、`swiss-grid`（瑞士工业网格）、`keynote-black`（极简炭黑剧场）、`museum-book`（美术馆策展画册）；
+   - 强制教室投影可读性体检：自动检测并定位 `projection-font-too-small`（`<16px`）、`projection-body-small`（长文 `<19px`）、`ai-ui-kicker`（小号全大写英文眉标）、低对比度、画布溢出与伪造图表，返回精确到页码与文本的修复建议；
+   - 原生图表数据标签默认 `14pt`、坐标轴 `13pt`，支持自定义颜色与字号。
+4. **面向多模型兼容的扁平工具链 + 分步防截断建稿**：
+   - 全部工具采用扁平基本类型 Schema（无 `oneOf`/`anyOf`/`allOf`/`$ref` 或深层嵌套），稳定兼容 `kimi-k3.1-pro`、`qwen4-max`、`glm-5.3`、`deepseek-v4.1-flash-1017` 等 OpenAI 兼容模型；
+   - 新增 `slide_studio_draft` 分步按页管理草稿（`init` / `upsert_slide` / `remove_slide` / `list`），改单页无需重吐整份 HTML；
+   - `slide_studio_render` 支持 `draftDir` / `htmlPath` / `html` 三种入口，返回结构化纯文本体检回执（每页 `minFontPt`/`maxFontPt`、原生对象统计、`morphMatches`、`issues`）+ 预览图矩阵，并可选开启 `officePreview: true` 调用 Windows PowerPoint 桌面版实机渲染。
+
+---
+
+## 🚀 安装与快速上手（只需 Node.js 18+ 与 `dsh`）
+
+### 方式一：通过 npm 安装
 
 ```bash
 dsh plugin --profile web add dsh-plugin-slide-studio
@@ -36,27 +42,39 @@ cd dsh-plugin-slide-studio
 npm install
 dsh plugin --profile web add ./
 ```
-*(若在其他目录执行，请将 `./` 替换为 `dsh-plugin-slide-studio` 的绝对路径。)*
 
-### 3. 启动 `dsh` 直接对话制作 PPT！
+### 命令行独立渲染
 
 ```bash
-npx @deepseek-ai/dsh web
-```
+# 编译单个 HTML 演示稿
+npx dsh-slide-studio render --html deck.html --out output.pptx
 
-打开 `http://127.0.0.1:3080` 后，直接输入 `/slide-studio` 或用大白话对 DeepSeek 说：
-> “帮我做一份 6 页的《校园二手教材流转小程序》课程答辩 PPT，配色明快清爽，包含业务架构、单件经济测算表和增长图表，保存到 `~/Desktop/二手书答辩.pptx`。”
+# 编译分步草稿目录并附加 Windows PowerPoint 实机渲染预览
+npx dsh-slide-studio render --draft ./draft --out output.pptx --office-preview
+
+# 仅安装精简版 /slide-studio 技能到项目目录
+npx dsh-slide-studio install-skill --target ./.agents/skills/slide-studio
+```
 
 ---
 
-## 🔧 插件注入的能力清单
+## 🔧 插件注入的工具与技能清单
 
 | 类型 | 标识符 | 作用说明 |
 | :--- | :--- | :--- |
-| **Tool** | `slide_studio_guide` | 向模型提供 7 套明快主题色板、`1280×720` Bento 布局类名、原生图表 JSON 规范与起手模板 |
-| **Tool** | `slide_studio_media` | 免密检索 Openverse / Wikimedia Commons 高清商用图，并按目标像素框执行焦点居中裁切 |
-| **Tool** | `slide_studio_render` | 直接接收 `html` 字符串或路径，输出原生可编辑 `.pptx` + 独立离线 `*-web.html` + `contact-sheet.png` 并返回排版体检报告 |
-| **Skill** | `/slide-studio` | 当宿主启用 `@deepseek-ai/dsh-skill` 时自动注册进技能目录（也支持运行 `npx dsh-slide-studio install-skill` 写入项目 `.agents/skills/`） |
+| **Tool** | `slide_studio_guide` | 按需返回 4 套视觉世界、光学/自由原语转场、原生图表或原生 SVG 示例，避免上下文冗余 |
+| **Tool** | `slide_studio_draft` | 按页创建、列出、修补和删除演示稿草稿（`init` / `upsert_slide` / `remove_slide` / `list`），彻底防止长 HTML 截断 |
+| **Tool** | `slide_studio_media` | 免密检索公开配图，并按目标宽高裁切保存为本地 PNG |
+| **Tool** | `slide_studio_render` | 接收 `draftDir`、`htmlPath` 或 `html`，导出可编辑 `.pptx` + 离线 `*-web.html` + `contact-sheet.png`（可选 `officePreview`），并返回结构化逐页体检报告 |
+| **Skill** | `/slide-studio` | 自动注入精简高信噪比的工作流指南，引导模型完成“选视觉世界 → 定物理转场 → 分步写页 → 渲染体检 → 局部修页至零告警” |
+
+---
+
+## 🧪 本地自测
+
+```bash
+npm test
+```
 
 ---
 

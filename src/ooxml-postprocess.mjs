@@ -11,6 +11,7 @@
 
 import fs from 'node:fs/promises';
 import { JSZip } from './browser-runtime.mjs';
+import { prepareOptical } from './optical-ooxml.mjs';
 
 export async function runPureNodeOoxmlPostprocess(pptxPath, manifestObj, page) {
   const slideConfigs = manifestObj?.slides || [];
@@ -18,6 +19,8 @@ export async function runPureNodeOoxmlPostprocess(pptxPath, manifestObj, page) {
 
   const rawBuf = await fs.readFile(pptxPath);
   const zip = await JSZip.loadAsync(rawBuf);
+  const optical = await prepareOptical(zip, slideConfigs, page);
+  const contentTypes = await zip.file('[Content_Types].xml').async('string');
 
   const slideXmlMap = {};
   const relsXmlMap = {};
@@ -33,7 +36,7 @@ export async function runPureNodeOoxmlPostprocess(pptxPath, manifestObj, page) {
   }
 
   const updated = await page.evaluate(
-    ({ slidesIn, relsIn, configs }) => {
+    ({ slidesIn, relsIn, configs, optical, contentTypes }) => {
       const NS_P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
       const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
       const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -47,6 +50,20 @@ export async function runPureNodeOoxmlPostprocess(pptxPath, manifestObj, page) {
 
       const parser = new DOMParser();
       const serializer = new XMLSerializer();
+      const contentDoc = parser.parseFromString(contentTypes, 'application/xml');
+      const contentRoot = contentDoc.documentElement;
+      for (const [ext, mime] of Object.entries(optical.types)) {
+        const existing = Array.from(contentRoot.children).find(el =>
+          el.localName === 'Default' && el.getAttribute('Extension')?.toLowerCase() === ext);
+        if (existing) {
+          if (existing.getAttribute('ContentType') !== mime) existing.setAttribute('ContentType', mime);
+          continue;
+        }
+        const el = contentDoc.createElementNS(contentRoot.namespaceURI, 'Default');
+        el.setAttribute('Extension', ext);
+        el.setAttribute('ContentType', mime);
+        contentRoot.appendChild(el);
+      }
 
       const slideDocs = {};
       const relDocs = {};
@@ -92,10 +109,18 @@ export async function runPureNodeOoxmlPostprocess(pptxPath, manifestObj, page) {
       };
 
       const reassignUniqueIds = (doc) => {
-        let nextId = 1;
-        for (const cnv of Array.from(doc.getElementsByTagNameNS(NS_P, 'cNvPr'))) {
-          cnv.setAttribute('id', String(nextId));
-          nextId += 1;
+        const objects = Array.from(doc.getElementsByTagNameNS(NS_P, 'cNvPr'));
+        const reserved = new Set(objects.map(el => el.getAttribute('id')));
+        const seen = new Set();
+        let fresh = 1;
+        for (const cnv of objects) {
+          let id = cnv.getAttribute('id');
+          if (!/^[1-9]\d*$/.test(id) || seen.has(id)) {
+            while (reserved.has(String(fresh))) fresh++;
+            id = String(fresh++);
+            cnv.setAttribute('id', id);
+          }
+          seen.add(id);
         }
       };
 
@@ -172,7 +197,7 @@ export async function runPureNodeOoxmlPostprocess(pptxPath, manifestObj, page) {
         const grp = doc.createElementNS(NS_P, 'p:grpSp');
         const nvGrp = doc.createElementNS(NS_P, 'p:nvGrpSpPr');
         const cnv = doc.createElementNS(NS_P, 'p:cNvPr');
-        cnv.setAttribute('id', '999');
+        cnv.setAttribute('id', '0');
         cnv.setAttribute('name', groupName);
         nvGrp.appendChild(cnv);
         nvGrp.appendChild(doc.createElementNS(NS_P, 'p:cNvGrpSpPr'));
@@ -198,6 +223,7 @@ export async function runPureNodeOoxmlPostprocess(pptxPath, manifestObj, page) {
 
       const cloneGroupOffCanvas = (dstDoc, grpEl, srcRelsRoot, dstRelsRoot, dxEmu, dyEmu, scale = 1.0) => {
         const ghost = dstDoc.importNode(grpEl, true);
+        for (const cnv of ghost.getElementsByTagNameNS(NS_P, 'cNvPr')) cnv.setAttribute('id', '0');
         for (const tag of ['hlinkClick', 'hlinkHover']) {
           for (const hl of Array.from(ghost.getElementsByTagNameNS(NS_A, tag))) {
             hl.parentNode?.removeChild(hl);
@@ -232,7 +258,7 @@ export async function runPureNodeOoxmlPostprocess(pptxPath, manifestObj, page) {
 
       const collectShapeMap = (doc) => {
         reassignUniqueIds(doc);
-        const map = {};
+        const map = Object.create(null);
         const cSld = directChild(doc.documentElement, NS_P, 'cSld');
         const spTree = directChild(cSld, NS_P, 'spTree');
         if (!spTree) return map;
@@ -265,6 +291,7 @@ export async function runPureNodeOoxmlPostprocess(pptxPath, manifestObj, page) {
 
       const parseXmlFrag = (targetDoc, xmlStr) => {
         const fragDoc = parser.parseFromString(xmlStr, 'application/xml');
+        if (fragDoc.getElementsByTagName('parsererror').length) throw new Error('Invalid generated slide XML');
         return targetDoc.importNode(fragDoc.documentElement, true);
       };
 
@@ -368,6 +395,16 @@ export async function runPureNodeOoxmlPostprocess(pptxPath, manifestObj, page) {
 
         const cSld = directChild(doc.documentElement, NS_P, 'cSld');
         const spTree = directChild(cSld, NS_P, 'spTree');
+        if (optical.fragments[i]) {
+          const fragment = parseXmlFrag(doc, optical.fragments[i]);
+          for (const blip of fragment.getElementsByTagNameNS(NS_A, 'blip')) {
+            const target = blip.getAttributeNS(NS_R, 'embed');
+            blip.setAttributeNS(NS_R, 'r:embed', ensureRelForTarget(relDocs[i].documentElement, REL_IMAGE_TYPE, target));
+          }
+          // The root group properties must precede every drawing, including optical backgrounds.
+          const foreground = Array.from(spTree.children).find(el => !['nvGrpSpPr', 'grpSpPr'].includes(el.localName));
+          for (const node of Array.from(fragment.children)) spTree.insertBefore(node, foreground || null);
+        }
         builtRigGroups[i] = [];
         for (const rig of cfg.cameraRigGroups || []) {
           const memberEls = [];
@@ -421,10 +458,11 @@ export async function runPureNodeOoxmlPostprocess(pptxPath, manifestObj, page) {
         const cfg = configs[i] || {};
         const smap = collectShapeMap(doc);
 
-        const transEl = buildTransitionEl(doc, cfg.transition);
+        const transition = cfg.transition ?? (cfg.optical && { type: 'morph', durationMs: cfg.optical.durationMs ?? 1050 });
+        const transEl = buildTransitionEl(doc, transition);
         const resolvedAnims = [];
         for (const anim of cfg.animations || []) {
-          const hit = anim.objectName && smap[anim.objectName];
+          const hit = anim.objectName && (smap[anim.objectName] || smap[cfg.morphRenames?.[anim.objectName]]);
           if (hit) {
             resolvedAnims.push({
               spid: hit.spid,
@@ -440,12 +478,12 @@ export async function runPureNodeOoxmlPostprocess(pptxPath, manifestObj, page) {
         if (transEl || timingEl) {
           const root = doc.documentElement;
           for (const ch of Array.from(root.children)) {
-            if (['transition', 'timing', 'AlternateContent'].includes(ch.localName)) {
-              root.removeChild(ch);
-            }
+            const oldTransition = ch.namespaceURI === NS_P && ch.localName === 'transition' ||
+              ch.namespaceURI === NS_MC && ch.localName === 'AlternateContent' && ch.getElementsByTagNameNS(NS_P, 'transition').length;
+            if ((transEl && oldTransition) || (timingEl && ch.namespaceURI === NS_P && ch.localName === 'timing')) root.removeChild(ch);
           }
           const extLst = directChild(root, NS_P, 'extLst');
-          if (transEl) root.insertBefore(transEl, extLst || null);
+          if (transEl) root.insertBefore(transEl, directChild(root, NS_P, 'timing') || extLst || null);
           if (timingEl) root.insertBefore(timingEl, extLst || null);
         }
 
@@ -455,11 +493,13 @@ export async function runPureNodeOoxmlPostprocess(pptxPath, manifestObj, page) {
         relsOut[i] = XML_DECL + rawRelsXml;
       }
 
-      return { slidesOut, relsOut };
+      const rawContentTypes = serializer.serializeToString(contentDoc).replace(/^<\?xml[^>]*\?>\s*/i, '');
+      return { slidesOut, relsOut, contentTypes: XML_DECL + rawContentTypes };
     },
-    { slidesIn: slideXmlMap, relsIn: relsXmlMap, configs: slideConfigs }
+    { slidesIn: slideXmlMap, relsIn: relsXmlMap, configs: slideConfigs, optical, contentTypes }
   );
 
+  if (Object.keys(optical.types).length) zip.file('[Content_Types].xml', updated.contentTypes);
   for (const [k, xmlStr] of Object.entries(updated.slidesOut)) {
     const idx = Number(k) + 1;
     zip.file(`ppt/slides/slide${idx}.xml`, xmlStr);

@@ -27,9 +27,19 @@ import {
 } from './browser-runtime.mjs';
 import { runPureNodeOoxmlPostprocess } from './ooxml-postprocess.mjs';
 
+import { collectNativeSvg, addNativeSvgObject } from './native-svg.mjs';
+import { parseLooseJson } from './json.mjs';
+import { inspectPptx, preflightSummary, projectionFindings } from './export-audit.mjs';
+import { bundleStandaloneHtml } from './html-assets.mjs';
+
 const SLIDE_W = 1280;
 const SLIDE_H = 720;
 const PX_PER_INCH = 96;
+
+const CHART_TYPES = {
+  bar: 'BAR', column: 'BAR', horizontalBar: 'BAR', line: 'LINE',
+  pie: 'PIE', doughnut: 'DOUGHNUT', radar: 'RADAR', area: 'AREA',
+};
 
 const pxToIn = (px) => Number((px / PX_PER_INCH).toFixed(4));
 const pxToPt = (px) => Number((px * 0.75).toFixed(1));
@@ -70,7 +80,7 @@ function parseCssColor(cssColor, defaultHex = '0F172A') {
  * 在浏览器页面上下文中对单个 .slide 执行 DOM 几何与样式提取
  */
 async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, animateMode = 'auto') {
-  return page.evaluate(({ idx, allowPetrol, animMode }) => {
+  return page.evaluate(({ idx, allowPetrol, animMode, chartTypes }) => {
     const slides = Array.from(document.querySelectorAll('section.slide, .slide'));
     const totalSlides = slides.length;
     const slideEl = slides[idx];
@@ -159,6 +169,96 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
 
     const preflightIssues = [];
 
+    const issue = (severity, code, message) =>
+      preflightIssues.push({ severity, code, message: `Slide ${idx + 1} ${message}` });
+
+    const jumpSelector = '[data-goto-slide], a[href^="#slide-" i]';
+    const jumpTarget = (el) => {
+      const raw = (el.getAttribute('data-goto-slide') ?? el.getAttribute('href')?.slice(7) ?? '').trim();
+      const target = Number(raw);
+      return /^\d+$/.test(raw) && target >= 1 && target <= totalSlides ? target : null;
+    };
+    const jumpHosts = Array.from(slideEl.querySelectorAll(jumpSelector)).filter(isVisible);
+    for (const el of jumpHosts) {
+      if (jumpTarget(el) === null) {
+        const label = el.getAttribute('data-goto-slide') ?? el.getAttribute('href');
+        issue('error', 'invalid-slide-target', `跳转目标 “${label}” 应为 1–${totalSlides} 内的页码。`);
+      }
+    }
+
+    const visibleImages = Array.from(slideEl.querySelectorAll('img')).filter((el) =>
+      el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden');
+    for (const image of visibleImages) {
+      if (image.naturalWidth === 0) {
+        const source = image.currentSrc || image.getAttribute('src') || image.getAttribute('srcset') || '未指定';
+        issue('error', 'missing-image', `图片无法加载：${source}`);
+      }
+    }
+
+    const rgba = (value) => {
+      const match = /^rgba?\(([^)]*)\)$/.exec(value);
+      if (!match) return null;
+      const parts = match[1].split(/[\s,/]+/).map(Number);
+      return parts.length >= 3 && parts.every(Number.isFinite)
+        ? { rgb: parts.slice(0, 3), alpha: parts[3] ?? 1 }
+        : null;
+    };
+    const luminance = (rgb) => rgb.reduce((sum, component, index) => {
+      const channel = component / 255;
+      const linear = channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      return sum + linear * [0.2126, 0.7152, 0.0722][index];
+    }, 0);
+    const checkTextContrast = (el, label, rect, styles) => {
+      if (!label || el.closest('[data-decorative="true"], [aria-hidden="true"]')) return;
+      let surface = null;
+      let background = null;
+      for (let node = el; node && slideEl.contains(node); node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.backgroundImage !== 'none' || style.opacity !== '1' ||
+            style.mixBlendMode !== 'normal' || style.filter !== 'none') return;
+        const fill = rgba(style.backgroundColor);
+        if (!fill || (fill.alpha !== 0 && fill.alpha !== 1)) return;
+        if (fill.alpha === 1) {
+          surface = node;
+          background = fill.rgb;
+          break;
+        }
+      }
+      if (el.closest('[data-optical]') && surface === slideEl) {
+        // An optical slide is painted by native layers in PowerPoint.
+        // Use its actual opaque canvas only when no images, veil or custom shapes cover it.
+        const explicit = slideEl.getAttribute('data-optical-canvas');
+        if (!explicit || slideEl.querySelector('script[data-optical-layers]') ||
+            slideEl.hasAttribute('data-optical-bg') || slideEl.hasAttribute('data-optical-lens') ||
+            slideEl.hasAttribute('data-optical-veil')) return;
+        const hex = /^#?([0-9a-f]{6})$/i.exec(explicit);
+        if (!hex) return;
+        background = [0,2,4].map((offset) => parseInt(hex[1].slice(offset,offset+2),16));
+      }
+      if (!surface) return;
+      const base = luminance(background);
+      const weak = styles.map((style) => {
+        const foreground = rgba(style.color);
+        if (!foreground || foreground.alpha !== 1) return null;
+        const light = luminance(foreground.rgb);
+        return (Math.max(base, light) + 0.05) / (Math.min(base, light) + 0.05);
+      }).filter((ratio) => ratio !== null);
+      const ratio = Math.min(...weak);
+      if (ratio >= 3) return;
+      // A separately positioned photo or decoration can sit between text and its CSS ancestor.
+      const midX = rect.left + rect.width / 2;
+      const midY = rect.top + rect.height / 2;
+      for (const layer of document.elementsFromPoint(midX, midY)) {
+        if (layer === surface) break;
+        if (layer.contains(el) || el.contains(layer)) continue;
+        const style = getComputedStyle(layer);
+        if (layer.matches('img, svg, canvas, video') ||
+            style.backgroundImage !== 'none' || (rgba(style.backgroundColor)?.alpha ?? 0) > 0) return;
+      }
+      issue(ratio < 1.5 ? 'error' : 'warning', 'text-contrast',
+        `“${label.slice(0, 24)}”与可判断的纯色底对比度仅 ${ratio.toFixed(2)}:1，请加深前景色或调整底色。`);
+    };
+
     // 1. 提取演讲备注
     const asideNote = slideEl.querySelector('aside.notes, .speaker-notes');
     const notes = (slideEl.getAttribute('data-notes') || asideNote?.textContent || '').trim();
@@ -171,17 +271,27 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
       if (!isVisible(el)) return;
       el.setAttribute('data-h2p-chart-id', String(cIdx));
       const rect = toRelRect(el.getBoundingClientRect());
+      let spec;
       try {
-        const spec = JSON.parse(el.getAttribute('data-ppt-chart'));
-        const cs = window.getComputedStyle(el);
-        charts.push({ rect, spec, fontFamily: cs.fontFamily });
+        spec = window.__slideStudioParseJson(el.getAttribute('data-ppt-chart'));
       } catch (err) {
-        preflightIssues.push({
-          severity: 'error',
-          code: 'invalid-chart-json',
-          message: `Slide ${idx + 1} 图表槽位 JSON 解析失败: ${err.message}`,
-        });
+        issue('error', 'invalid-chart-json', `图表 ${cIdx + 1} 的 JSON 解析失败：${err.message}`);
+        return;
       }
+      const type = spec?.type ?? 'bar';
+      if (!chartTypes.includes(type)) {
+        issue('error', 'invalid-chart-type', `图表 ${cIdx + 1} 类型 “${String(type)}” 无效，可用类型：${chartTypes.join('、')}。`);
+        return;
+      }
+      const labels = spec?.categories ?? spec?.labels;
+      const series = spec?.series;
+      if (!Array.isArray(labels) || !labels.length || !Array.isArray(series) || !series.length ||
+          series.some((item) => !Array.isArray(item?.values) || item.values.length !== labels.length ||
+            item.values.some((value) => value !== null && !Number.isFinite(value)))) {
+        issue('error', 'invalid-chart-data', `图表 ${cIdx + 1} 需要分类和数据系列，每个系列的值数必须等于分类数，数值或空值才可写入。`);
+        return;
+      }
+      charts.push({ rect, spec, fontFamily: getComputedStyle(el).fontFamily });
     });
 
     // 3. 提取原生表格 table:not([data-visual-only="true"])
@@ -390,12 +500,13 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
       const id = `tb-${markSeq++}`;
       el.setAttribute('data-h2p-text-id', id);
 
+      checkTextContrast(el, plainText, range.getBoundingClientRect(), runs.filter((r) => !r.breakLine));
       // 溢出画布检查（排除装饰元素）
       if (!el.closest('[data-decorative="true"], [aria-hidden="true"]')) {
         if (inkRect.bottom > 719 || inkRect.right > 1279 || inkRect.x < -2 || inkRect.y < -2) {
           preflightIssues.push({
             severity: 'error',
-            code: 'slide-overflow',
+            code: 'slide-overflow', text: plainText.slice(0, 48),
             message: `Slide ${idx + 1} 文本 "${plainText.slice(0, 24)}" 超出 1280x720 安全画布 (rect: ${Math.round(inkRect.x)},${Math.round(inkRect.y)} -> ${Math.round(inkRect.right)},${Math.round(inkRect.bottom)})`,
           });
         }
@@ -470,10 +581,10 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
       // 检查非装饰卡片容器自身是否超出 720px 底边
       if (!el.closest('[data-decorative="true"], [aria-hidden="true"]') && el !== slideEl && hasOwnVisualBox(el)) {
         const r = toRelRect(el.getBoundingClientRect());
-        if (r.bottom > 722 || r.right > 1282) {
+        if (r.bottom > 722 || r.right > 1282 || r.x < -2 || r.y < -2) {
           preflightIssues.push({
             severity: 'error',
-            code: 'container-overflow',
+            code: 'container-overflow', text: (el.innerText || el.className || el.tagName).trim().slice(0, 48),
             message: `Slide ${idx + 1} 容器 (${el.tagName}.${el.className}) 超出 1280x720 边界 (bottom=${Math.round(r.bottom)}px, right=${Math.round(r.right)}px)`,
           });
         }
@@ -508,6 +619,9 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
     };
 
     walkDom(slideEl);
+    for (const cell of slideEl.querySelectorAll('table:not([data-visual-only="true"]) td, table:not([data-visual-only="true"]) th')) {
+      if (isVisible(cell)) checkTextContrast(cell, cell.innerText.trim(), cell.getBoundingClientRect(), [getComputedStyle(cell)]);
+    }
 
     const totalChars =
       textBlocks.reduce((acc, b) => acc + b.plainText.replace(/\s+/g, '').length, 0) +
@@ -520,26 +634,9 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
         message: `Slide ${idx + 1} 未提供 data-notes 演讲备注。`,
       });
     }
-    if (slideRole === 'content') {
-      const bodyFontSizes = textBlocks
-        .map((b) => b.fontSizePx)
-        .sort((a, b) => a - b);
-      const minFontPx = bodyFontSizes.length ? bodyFontSizes[0] : 16;
-      const medianFontPx = bodyFontSizes.length ? bodyFontSizes[Math.floor(bodyFontSizes.length / 2)] : 16;
-
-      if ((minFontPx >= 26 || medianFontPx >= 30) && totalChars < 125) {
-        preflightIssues.push({
-          severity: 'error',
-          code: 'poster-slop-detected',
-          message: `Slide ${idx + 1} 触发反大字报拦截 (最小字号=${Math.round(minFontPx)}px, 中位字号=${Math.round(medianFontPx)}px, 总字数=${totalChars})！请勿将“30号字”口诀机械套用到全部正文；仅主标题/大数字用 32-46px，卡片机制与对比明细请用 13.5-16px 并补齐源文档核心干货。`,
-        });
-      } else if (totalChars < 60 && charts.length === 0 && tables.length === 0) {
-        preflightIssues.push({
-          severity: 'warning',
-          code: 'low-density',
-          message: `Slide ${idx + 1} 正文有效信息量偏少 (${totalChars} 字)，请确认是否遗漏关键论据拆解。`,
-        });
-      }
+    const containsVisual = slideEl.querySelector('svg[data-ppt-native], img, [data-optical-layers]') || slideEl.hasAttribute('data-optical');
+    if (slideRole === 'content' && totalChars < 60 && !charts.length && !tables.length && !containsVisual) {
+      issue('warning', 'low-density', '正文有效信息量偏少，请补充关键论据或数据。');
     }
 
     // 反暗墨青绿 (Petrol / Dark Teal) 全 DOM 树面积加权门禁 + 伪图表色条门禁 + 卡片空洞检查
@@ -650,7 +747,7 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
           if (emptyBars.length >= 2 || (alignedBars.length >= 3 && totalChars < 130)) {
             preflightIssues.push({
               severity: 'error',
-              code: 'fake-bar-chart-detected',
+              code: 'fake-bar-chart-detected', text: (barLikeDivs[0].parentElement.innerText.trim() || barLikeDivs[0].outerHTML).slice(0, 64),
               message: `Slide ${idx + 1} 检测到使用简陋 <div> 色条冒充数据图表！请改用 <div data-ppt-chart='{...}'></div> 原生图表或 <table class="data-table"> 原生表格承载完整数据。`,
             });
           }
@@ -701,6 +798,7 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
     const morphSlices = [];
     const morphEls = Array.from(slideEl.querySelectorAll('[data-morph]:not([data-morph="none"])')).filter(isVisible);
     morphEls.forEach((mel, mIdx) => {
+      if (mel.closest('svg[data-ppt-native]')) return;
       const morphKey = mel.getAttribute('data-morph').trim();
       if (!morphKey) return;
       const r = toRelRect(mel.getBoundingClientRect());
@@ -788,7 +886,60 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
       });
     }
 
+    const opticalMode = (slideEl.getAttribute('data-optical') || '').trim().toLowerCase();
+    let optical = null;
+    if (opticalMode) {
+      const irisParts = (slideEl.getAttribute('data-iris-rect') || '').split(',').map((v) => parseFloat(v.trim()));
+      const veilOp = (slideEl.getAttribute('data-optical-veil-opacity') || '').split(',').map((v) => parseInt(v.trim(), 10));
+      let customLayers = null;
+      const layerScript = slideEl.querySelector('script[data-optical-layers]');
+      if (layerScript && layerScript.textContent.trim()) {
+        try {
+          customLayers = window.__slideStudioParseJson(layerScript.textContent);
+        } catch (err) {
+          preflightIssues.push({ severity: 'error', code: 'optical-layers-json', message: `Slide ${idx + 1} data-optical-layers JSON 解析失败：${err.message}` });
+        }
+      }
+      const explicitCanvas = (slideEl.getAttribute('data-optical-canvas') || '').trim();
+      let inferredCanvas = null;
+      if (!explicitCanvas && opticalMode === 'custom') {
+        const bgStr = getComputedStyle(slideEl).backgroundColor || '';
+        const m = bgStr.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+        if (m && (m[4] === undefined || parseFloat(m[4]) > 0.05)) {
+          inferredCanvas = [m[1], m[2], m[3]].map((v) => Math.max(0, Math.min(255, parseInt(v, 10))).toString(16).padStart(2, '0')).join('').toUpperCase();
+        }
+      }
+      optical = {
+        mode: opticalMode,
+        layers: customLayers,
+        durationMs: parseInt(slideEl.getAttribute('data-transition-dur') || '1050', 10) || 1050,
+        index: parseFloat(slideEl.getAttribute('data-optical-index') || '0') || 0,
+        labels: (slideEl.getAttribute('data-optical-labels') || '').split('|').map((s) => s.trim()).filter(Boolean),
+        bgSrc: (slideEl.getAttribute('data-optical-bg') || '').trim() || null,
+        lensSrc: (slideEl.getAttribute('data-optical-lens') || '').trim() || null,
+        veilColor: (slideEl.getAttribute('data-optical-veil') || '').trim() || null,
+        veilSide: (slideEl.getAttribute('data-optical-veil-side') || '').trim() || null,
+        veilMax: Number.isFinite(veilOp[0]) ? veilOp[0] : undefined,
+        veilMid: Number.isFinite(veilOp[1]) ? veilOp[1] : undefined,
+        veilMin: Number.isFinite(veilOp[2]) ? veilOp[2] : undefined,
+        canvasColor: explicitCanvas || inferredCanvas || null,
+        irisX: Number.isFinite(irisParts[0]) ? irisParts[0] : undefined,
+        irisY: Number.isFinite(irisParts[1]) ? irisParts[1] : undefined,
+        irisSize: Number.isFinite(irisParts[2]) ? irisParts[2] : undefined,
+        irisRot: parseFloat(slideEl.getAttribute('data-iris-rot') || '0') || 0,
+        ringStroke: (slideEl.getAttribute('data-iris-stroke') || '').trim() || null,
+        ringFill: (slideEl.getAttribute('data-iris-fill') || '').trim() || null,
+        prismFocus: parseInt(slideEl.getAttribute('data-prism-focus') || '0', 10) || 0,
+        prismSide: (slideEl.getAttribute('data-prism-side') || '').trim() || 'left',
+        panX: parseFloat(slideEl.getAttribute('data-pan-x') || '0') || 0,
+        panY: parseFloat(slideEl.getAttribute('data-pan-y') || '-20'),
+        panWidth: parseFloat(slideEl.getAttribute('data-pan-width') || '1960') || 1960,
+        panHeight: parseFloat(slideEl.getAttribute('data-pan-height') || '760') || 760,
+      };
+    }
+
     return {
+      optical,
       slideIndex: idx,
       slideRole,
       slideTransitionAttr,
@@ -803,7 +954,7 @@ async function extractSlideDomSpec(page, slideIndex, allowPetrolGreen = false, a
       clickHotspots,
       preflightIssues,
     };
-  }, { idx: slideIndex, allowPetrol: allowPetrolGreen, animMode: animateMode });
+  }, { idx: slideIndex, allowPetrol: allowPetrolGreen, animMode: animateMode, chartTypes: Object.keys(CHART_TYPES) });
 }
 
 /**
@@ -851,6 +1002,7 @@ async function captureIsolatedSlice(page, slideIndex, sliceId, clipRect) {
         text-shadow: none !important;
         text-decoration-color: transparent !important;
       }
+      [data-h2p-native-svg] { opacity: 0 !important; }
       [data-h2p-table-id], [data-h2p-chart-id] {
         visibility: hidden !important;
       }
@@ -894,6 +1046,7 @@ async function hideForegroundForBackdrop(page, slideIndex) {
       [data-h2p-text-id]::before, [data-h2p-text-id]::after {
         color: transparent !important;
       }
+      [data-h2p-native-svg] { opacity: 0 !important; }
       [data-h2p-table-id], [data-h2p-chart-id], [data-h2p-slice-id] {
         visibility: hidden !important;
       }
@@ -1127,17 +1280,7 @@ function addExtractedTable(pptSlide, tbl) {
 function addExtractedChart(pres, pptSlide, chartItem) {
   const { rect, spec, fontFamily } = chartItem;
   const fontFace = normalizeFontFace(spec.fontFace || fontFamily);
-  const typeMap = {
-    bar: pres.charts.BAR,
-    column: pres.charts.BAR,
-    horizontalBar: pres.charts.BAR,
-    line: pres.charts.LINE,
-    pie: pres.charts.PIE,
-    doughnut: pres.charts.DOUGHNUT,
-    radar: pres.charts.RADAR,
-    area: pres.charts.AREA,
-  };
-  const chartType = typeMap[spec.type] || pres.charts.BAR;
+  const chartType = pres.charts[CHART_TYPES[spec.type ?? 'bar']];
   const isRadial = chartType === pres.charts.DOUGHNUT || chartType === pres.charts.PIE;
   const categories = spec.categories || spec.labels || [];
   const rawSeries = spec.series || [];
@@ -1166,30 +1309,31 @@ function addExtractedChart(pres, pptSlide, chartItem) {
     y: pxToIn(rect.y),
     w: pxToIn(rect.width),
     h: pxToIn(rect.height),
+    objectName: chartItem.objectName,
     chartColors: resolvedColors,
     showTitle: Boolean(spec.title),
     title: spec.title || '',
     titleFontFace: fontFace,
-    titleFontSize: spec.titleFontSize || 11.5,
-    titleColor: spec.titleColor ? parseCssColor(spec.titleColor).hex : '0F172A',
+    titleFontSize: spec.titleFontSize || 16,
+    titleColor: spec.titleColor ? parseCssColor(spec.titleColor).hex : '141413',
     showLegend,
     legendPos,
     legendFontFace: fontFace,
-    legendFontSize: spec.legendFontSize || 10,
+    legendFontSize: spec.legendFontSize || 13,
     legendColor: spec.legendColor ? parseCssColor(spec.legendColor).hex : '334155',
     showValue: spec.showPercent ? false : (spec.showValue ?? true),
     showPercent: Boolean(spec.showPercent),
     dataLabelFontFace: fontFace,
-    dataLabelFontSize: spec.dataLabelFontSize || 10,
+    dataLabelFontSize: spec.dataLabelFontSize || 14,
     dataLabelFontBold: true,
-    dataLabelColor: spec.dataLabelColor ? parseCssColor(spec.dataLabelColor).hex : '0F172A',
+    dataLabelColor: spec.dataLabelColor ? parseCssColor(spec.dataLabelColor).hex : '141413',
     catAxisLabelFontFace: fontFace,
-    catAxisLabelFontSize: 10,
-    catAxisLabelColor: '334155',
+    catAxisLabelFontSize: spec.catAxisLabelFontSize || 13,
+    catAxisLabelColor: spec.catAxisLabelColor ? parseCssColor(spec.catAxisLabelColor).hex : '1E293B',
     valAxisLabelFontFace: fontFace,
-    valAxisLabelFontSize: 9.5,
-    valAxisLabelColor: '64748B',
-    valGridLine: { color: 'E2E8F0', size: 0.5 },
+    valAxisLabelFontSize: spec.valAxisLabelFontSize || 13,
+    valAxisLabelColor: spec.valAxisLabelColor ? parseCssColor(spec.valAxisLabelColor).hex : '475569',
+    valGridLine: { color: spec.gridColor ? parseCssColor(spec.gridColor).hex : 'E2E0D8', size: 0.5 },
     catGridLine: { style: 'none' },
   };
 
@@ -1230,7 +1374,7 @@ function addExtractedChart(pres, pptSlide, chartItem) {
         text: String(spec.centerSubLabel),
         options: {
           fontFace,
-          fontSize: 9,
+          fontSize: spec.centerSubLabelSize || 13.5,
           bold: false,
           color: '64748B',
         },
@@ -1306,33 +1450,6 @@ export async function convertHtmlToPptx({
   const baseCssText = existsSync(baseCssPath) ? await fs.readFile(baseCssPath, 'utf8') : '';
   const playerJsText = existsSync(playerJsPath) ? await fs.readFile(playerJsPath, 'utf8') : '';
 
-  if (resolvedStandalone) {
-    let rawHtml = await fs.readFile(absHtml, 'utf8');
-    rawHtml = rawHtml
-      .replace(/<link[^>]+href=["'][^"']*slide-base\.css["'][^>]*>/gi, '')
-      .replace(/<script[^>]+src=["'][^"']*slide-player\.js["'][^>]*><\/script>/gi, '');
-    const htmlDir = path.dirname(absHtml);
-    for (const m of rawHtml.matchAll(/<img([^>]+)src=["']([^"']+)["']/gi)) {
-      const srcVal = m[2];
-      if (/^(data:|https?:)/i.test(srcVal)) continue;
-      const localImg = srcVal.startsWith('file:///') ? fileURLToPath(srcVal) : path.resolve(htmlDir, srcVal);
-      if (existsSync(localImg)) {
-        const ext = path.extname(localImg).toLowerCase().replace('.', '') || 'png';
-        const mime = ext === 'jpg' ? 'jpeg' : ext;
-        const b64 = (await fs.readFile(localImg)).toString('base64');
-        const dataUri = `data:image/${mime};base64,${b64}`;
-        rawHtml = rawHtml.split(srcVal).join(dataUri);
-      }
-    }
-    const safePlayerJs = playerJsText.replace(/<\/script>/gi, '<\\/script>');
-    const inlineBundle = `<style id="slide-studio-inline-css">\n${baseCssText}\n</style>\n<script defer id="slide-studio-inline-player">\n${safePlayerJs}\n</script>`;
-    rawHtml = rawHtml.includes('</head>')
-      ? rawHtml.replace('</head>', () => `${inlineBundle}\n</head>`)
-      : `${inlineBundle}\n${rawHtml}`;
-    await fs.mkdir(path.dirname(resolvedStandalone), { recursive: true });
-    await fs.writeFile(resolvedStandalone, rawHtml, 'utf8');
-  }
-
   const browserExe = resolveBrowserExecutable();
   const browser = await playwrightCore.chromium.launch({
     executablePath: browserExe,
@@ -1347,7 +1464,7 @@ export async function convertHtmlToPptx({
 
   try {
     const page = await browser.newPage({
-      viewport: { width: SLIDE_W, height: SLIDE_H, deviceScaleFactor: 2 },
+      viewport: { width: SLIDE_W, height: SLIDE_H }, deviceScaleFactor: 2,
     });
     // 支持 @slide-studio/slide-base.css 与 @slide-studio/slide-player.js 跨机器虚拟路径解析
     await page.route('**/*slide-base.css*', async (route) => {
@@ -1359,6 +1476,7 @@ export async function convertHtmlToPptx({
       else await route.continue();
     });
     // 告知双栖网页播放器当前处于 PPTX 静态导出测量模式，禁止介入舞台缩放
+    await page.addInitScript({ content: `window.__slideStudioParseJson = ${parseLooseJson.toString()};` });
     await page.addInitScript(() => {
       window.__H2P_EXPORT__ = true;
     });
@@ -1367,7 +1485,7 @@ export async function convertHtmlToPptx({
     // 若页面声明了 data-theme 或使用了内置布局类但未显式引入 slide-base.css，自动作为最底层基础样式注入
     if (baseCssText) {
       await page.evaluate((cssContent) => {
-        const hasThemeAttr = Boolean(document.querySelector('[data-theme]'));
+        const hasThemeAttr = Boolean(document.querySelector('[data-theme], [data-world]'));
         const hasBaseClass = Boolean(document.querySelector('.slide-header, .slide-body, .data-table, .kpi-grid'));
         const rootVar = getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas').trim();
         if ((hasThemeAttr || hasBaseClass) && !rootVar) {
@@ -1388,6 +1506,16 @@ export async function convertHtmlToPptx({
 
     for (let i = 0; i < slideCount; i += 1) {
       const spec = await extractSlideDomSpec(page, i, allowPetrolGreen, animateMode);
+      const vectors = await page.evaluate(collectNativeSvg, i);
+      spec.nativeSvg = vectors.objects;
+      spec.preflightIssues.push(...vectors.issues);
+      spec.preflightIssues.push(...projectionFindings(spec));
+      const title = spec.textBlocks[0]?.plainText?.slice(0, 48) || `第 ${i + 1} 页`;
+      for (const issue of spec.preflightIssues) {
+        issue.page = i + 1;
+        issue.text ||= issue.message.match(/[“"]([^”"]+)[”"]/)?.[1] || title;
+        if (issue.code.endsWith('overflow')) issue.message += ' 请缩短文字或调整对象的位置与尺寸。';
+      }
       slideSpecs.push(spec);
       allIssues.push(...spec.preflightIssues);
 
@@ -1407,6 +1535,19 @@ export async function convertHtmlToPptx({
         as.dataUri = await captureIsolatedSlice(page, i, as.sliceId, as.clipRect);
       }
 
+      if (spec.optical) {
+        const resolveImage = (ref) => {
+          if (!ref || /^data:image\//i.test(ref)) return ref;
+          return /^file:/i.test(ref) ? fileURLToPath(ref) : expandUserPath(ref, path.dirname(absHtml));
+        };
+        spec.optical.bgPath = resolveImage(spec.optical.bgSrc);
+        spec.optical.lensPath = resolveImage(spec.optical.lensSrc);
+        for (const layer of Array.isArray(spec.optical.layers) ? spec.optical.layers : []) {
+          if (layer?.src) layer.imagePath = resolveImage(layer.src);
+        }
+        backdrops.push(null);
+        continue;
+      }
       await hideForegroundForBackdrop(page, i);
       const slideLocator = page.locator('section.slide, .slide').nth(i);
       const pngBytes = await slideLocator.screenshot({ type: 'png' });
@@ -1414,19 +1555,25 @@ export async function convertHtmlToPptx({
       await restoreForeground(page);
     }
 
-    if (tempSourceHtml) {
-      await fs.rm(tempSourceHtml, { force: true }).catch(() => {});
-    }
 
     const errorCount = allIssues.filter((x) => x.severity === 'error').length;
     if (errorCount > 0) {
       return {
-        ok: false,
+        ok: false, ...preflightSummary(slideSpecs),
         pptxPath: absOut,
         error_count: errorCount,
         warning_count: allIssues.filter((x) => x.severity === 'warning').length,
         issues: allIssues,
       };
+    }
+
+    if (resolvedStandalone) {
+      const raw = await fs.readFile(absHtml, 'utf8');
+      const bundled = await bundleStandaloneHtml(page, raw, absHtml, {
+        css: baseCssText, cssPath: baseCssPath, player: `window.__slideStudioParseJson = ${parseLooseJson.toString()};\n${playerJsText}`,
+      });
+      await fs.mkdir(path.dirname(resolvedStandalone), { recursive: true });
+      await fs.writeFile(resolvedStandalone, bundled, 'utf8');
     }
 
   // 组装原生可编辑 PPTX + 生成 OOXML 动效/Morph/超链接后处理清单
@@ -1446,7 +1593,7 @@ export async function convertHtmlToPptx({
     const animations = [];
 
     // 1. 铺设 2x 超清纯净底衬（已剥离独立动画卡片与 Morph 图层，绝无空框残影）
-    pptSlide.addImage({
+    if (backdrops[i]) pptSlide.addImage({
       objectName: `ss-s${i + 1}-backdrop`,
       data: backdrops[i],
       x: 0,
@@ -1498,6 +1645,8 @@ export async function convertHtmlToPptx({
       });
     }
 
+    for (const item of spec.nativeSvg) addNativeSvgObject(pptSlide, item);
+
     // 5. 写入原生可编辑表格
     spec.tables.forEach((tbl, tIdx) => {
       tbl.slotName = `@table:${tIdx}`;
@@ -1544,6 +1693,8 @@ export async function convertHtmlToPptx({
       const explicit = spec.slideTransitionAttr;
       if (i === 0) {
         transition = { type: explicit && ['fade', 'zoom', 'push', 'wipe'].includes(explicit) ? explicit : 'fade', durationMs: 650 };
+      } else if (spec.optical) {
+        transition = { type: ['zoom', 'push', 'wipe', 'fade'].includes(explicit) ? explicit : 'morph', durationMs: spec.optical.durationMs };
       } else if (['zoom', 'push', 'wipe', 'fade'].includes(explicit)) {
         transition = { type: explicit, durationMs: 700 };
       } else {
@@ -1706,6 +1857,7 @@ export async function convertHtmlToPptx({
     }
 
     postManifest.slides.push({
+      optical: spec.optical,
       transition,
       rigMode,
       morphRenames,
@@ -1720,6 +1872,8 @@ export async function convertHtmlToPptx({
 
     // 纯 Node + 浏览器原生 XML DOM 执行 OOXML 动效与避头尾后处理（零 Python 依赖）
     await runPureNodeOoxmlPostprocess(absOut, postManifest, page);
+    const audit = await inspectPptx(absOut, page, slideSpecs);
+    allIssues.push(...audit.issues);
 
     // 写出各页高清预览图并使用浏览器原生 Canvas 合成缩略图矩阵（零 C++ skia-canvas 编译依赖）
     await fs.mkdir(path.join(absPreviewDir, 'slides'), { recursive: true });
@@ -1735,7 +1889,8 @@ export async function convertHtmlToPptx({
     await buildContactSheetInPage(page, slideDataUrls, contactSheetPath, { cols, tileWidth });
 
     return {
-      ok: true,
+      ok: !allIssues.some((i) => i.severity === 'error'),
+      pages: audit.pages, morphMatches: audit.morphMatches,
       pptxPath: absOut,
       standaloneHtmlPath: resolvedStandalone,
       contactSheetPath,
@@ -1743,6 +1898,7 @@ export async function convertHtmlToPptx({
       slideCount: slideSpecs.length,
       editableStats: {
         textBlocks: slideSpecs.reduce((s, p) => s + p.textBlocks.length, 0),
+        nativeSvgObjects: slideSpecs.reduce((s, p) => s + p.nativeSvg.length, 0),
         nativeTables: slideSpecs.reduce((s, p) => s + p.tables.length, 0),
         nativeCharts: slideSpecs.reduce((s, p) => s + p.charts.length, 0),
         hyperlinks: slideSpecs.reduce((s, p) => s + p.textBlocks.filter((t) => t.hyperlink).length + p.clickHotspots.length, 0),
@@ -1750,12 +1906,13 @@ export async function convertHtmlToPptx({
         cameraRigGroups: postManifest.slides.reduce((s, p) => s + p.cameraRigGroups.length, 0),
         transitions: postManifest.slides.map((s) => (s.rigMode ? `morph:${s.rigMode}` : s.transition.type)),
       },
-      error_count: 0,
+      error_count: allIssues.filter((i) => i.severity === 'error').length,
       warning_count: allIssues.filter((x) => x.severity === 'warning').length,
       issues: allIssues,
     };
   } finally {
     await browser.close();
+    if (tempSourceHtml) await fs.rm(tempSourceHtml, { force: true }).catch(() => {});
   }
 }
 

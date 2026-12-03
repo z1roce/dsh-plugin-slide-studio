@@ -1,9 +1,12 @@
 {
   "name": "dsh-plugin-slide-studio",
-  "version": "1.0.0",
-  "description": "Dual-mode HTML2PPTX presentation studio plugin & skill for DeepSeek Harness (dsh): zero-Python native editable PPTX with Camera Rig Morph + 60fps web showcase.",
+  "version": "2.0.0",
+  "description": "Dual-mode HTML2PPTX presentation studio plugin & skill for DeepSeek Harness (dsh): zero-Python native editable PPTX with optical & custom primitive Morph, native SVG diagrams, projection readability audit, and multi-model draft workflow.",
   "type": "module",
   "main": "./index.js",
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
   "bin": {
     "dsh-slide-studio": "./cli.js"
   },
@@ -56,13 +59,13 @@
   ],
   "dependencies": {
     "jszip": "^3.10.1",
-    "playwright-core": "^1.50.0",
-    "pptxgenjs": "^3.12.0"
+    "playwright-core": "~1.56.1",
+    "pptxgenjs": "^4.0.1"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "*",
-    "@deepseek-ai/dsh-tools": "*",
-    "@deepseek-ai/dsh-skill": "*"
+    "@deepseek-ai/dsh-skill": "*",
+    "@deepseek-ai/dsh-tools": "*"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
