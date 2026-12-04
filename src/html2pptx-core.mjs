@@ -14,6 +14,8 @@
 
 import fs from 'node:fs/promises';
 import { existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -1510,12 +1512,13 @@ export async function convertHtmlToPptx({
   html = null,
   htmlPath = null,
   outputPptxPath,
-  standaloneHtmlPath = undefined,
+  standaloneHtmlPath = null,
   previewDir,
   cols = 2,
   tileWidth = 600,
   allowPetrolGreen = false,
   animate = 'auto',
+  cleanupSource = false,
   cwd = process.cwd(),
   signal = null,
 } = {}) {
@@ -1527,10 +1530,18 @@ export async function convertHtmlToPptx({
   await fs.mkdir(path.dirname(absOut), { recursive: true });
 
   let tempSourceHtml = null;
+  let tempSourceDir = null;
+  try {
   let absHtml = htmlPath ? expandUserPath(htmlPath, cwd) : null;
   if (typeof html === 'string' && html.trim().length > 0) {
     if (!absHtml) {
-      tempSourceHtml = path.join(path.dirname(absOut), `.${path.basename(absOut, '.pptx')}.source.tmp.html`);
+      tempSourceDir = await fs.mkdtemp(path.join(os.tmpdir(), 'slide-studio-source-'));
+      tempSourceHtml = path.join(tempSourceDir, 'deck.html');
+      // Preserve the inline API's resource base while isolating its generated source.
+      if (!/<base\b/i.test(html)) {
+        const base = `<base href="${pathToFileURL(path.dirname(absOut) + path.sep).href}">`;
+        html = /<head\b[^>]*>/i.test(html) ? html.replace(/<head\b[^>]*>/i, '$&' + base) : base + html;
+      }
       absHtml = tempSourceHtml;
     }
     await fs.mkdir(path.dirname(absHtml), { recursive: true });
@@ -1540,15 +1551,17 @@ export async function convertHtmlToPptx({
     throw new Error(`未找到输入 HTML 文件（请传入 html 源码字符串或存在的 htmlPath）: ${absHtml || ''}`);
   }
 
-  // 默认自动在 .pptx 旁生成同名自包含 60fps 网页放映版（除非显式设为 false）
+  // 默认仅导出纯净 .pptx，不自动派生 -web.html（仅当显式传入非空 standaloneHtmlPath 字符串时才输出独立网页版）
   const resolvedStandalone =
-    standaloneHtmlPath === false
-      ? null
-      : standaloneHtmlPath
-        ? expandUserPath(standaloneHtmlPath, cwd)
-        : path.join(path.dirname(absOut), `${path.basename(absOut, path.extname(absOut))}-web.html`);
+    typeof standaloneHtmlPath === 'string' && standaloneHtmlPath.trim().length > 0
+      ? expandUserPath(standaloneHtmlPath, cwd)
+      : null;
 
-  const absPreviewDir = expandUserPath(previewDir || path.join(path.dirname(absOut), 'previews'), cwd);
+  const previewKey = `${path.basename(absOut, path.extname(absOut))}-${createHash('sha1').update(absOut).digest('hex').slice(0, 8)}`;
+  const absPreviewDir =
+    typeof previewDir === 'string' && previewDir.trim().length > 0
+      ? expandUserPath(previewDir, cwd)
+      : path.join(os.tmpdir(), 'slide-studio-previews', previewKey);
   const animateMode = animate === false || animate === 'none' ? 'none' : 'auto';
   const skillAssetsDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets');
   const baseCssPath = path.join(skillAssetsDir, 'slide-base.css');
@@ -2013,9 +2026,13 @@ export async function convertHtmlToPptx({
     }
     const contactSheetPath = path.join(absPreviewDir, 'contact-sheet.png');
     await buildContactSheetInPage(page, slideDataUrls, contactSheetPath, { cols, tileWidth });
+    const ok = !allIssues.some((i) => i.severity === 'error');
+    if (ok && !allIssues.some(i => i.severity === 'warning') && cleanupSource && absHtml && !tempSourceHtml && path.resolve(absHtml) !== path.resolve(absOut)) {
+      await fs.rm(absHtml, { force: true });
+    }
 
     return {
-      ok: !allIssues.some((i) => i.severity === 'error'),
+      ok,
       pages: audit.pages, morphMatches: audit.morphMatches,
       pptxPath: absOut,
       standaloneHtmlPath: resolvedStandalone,
@@ -2039,7 +2056,10 @@ export async function convertHtmlToPptx({
   } finally {
     signal?.removeEventListener?.('abort', onAbort);
     await browser.close().catch(() => {});
-    if (tempSourceHtml) await fs.rm(tempSourceHtml, { force: true }).catch(() => {});
+    if (tempSourceHtml) await fs.rm(tempSourceHtml, { force: true });
+  }
+  } finally {
+    if (tempSourceDir) await fs.rm(tempSourceDir, { recursive: true, force: true });
   }
 }
 
@@ -2055,6 +2075,7 @@ async function cli() {
       'allow-petrol-green': { type: 'boolean' },
       animate: { type: 'string' },
       'no-animate': { type: 'boolean' },
+      'cleanup-source': { type: 'boolean' },
       help: { type: 'boolean' },
     },
     strict: true,
@@ -2062,7 +2083,7 @@ async function cli() {
 
   if (values.help || !values.html || !values.out) {
     console.log(
-      '用法: node src/html2pptx-core.mjs --html <deck.html> --out <output.pptx> [--standalone-html <web.html>] [--preview-dir <dir>] [--animate auto|none]'
+      '用法: node src/html2pptx-core.mjs --html <deck.html> --out <output.pptx> [--cleanup-source] [--preview-dir <dir>] [--standalone-html <web.html>] [--animate auto|none]'
     );
     if (!values.help) process.exitCode = 1;
     return;
@@ -2071,12 +2092,13 @@ async function cli() {
   const res = await convertHtmlToPptx({
     htmlPath: values.html,
     outputPptxPath: values.out,
-    standaloneHtmlPath: values['standalone-html'] || undefined,
+    standaloneHtmlPath: values['standalone-html'] || null,
     previewDir: values['preview-dir'],
     cols: values.cols ? parseInt(values.cols, 10) : 2,
     tileWidth: values['tile-width'] ? parseInt(values['tile-width'], 10) : 600,
     allowPetrolGreen: Boolean(values['allow-petrol-green']),
     animate: values['no-animate'] ? 'none' : values.animate || 'auto',
+    cleanupSource: Boolean(values['cleanup-source']),
   });
 
   console.log(JSON.stringify(res, null, 2));

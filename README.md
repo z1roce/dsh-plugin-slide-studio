@@ -1,4 +1,4 @@
-# `dsh-plugin-slide-studio` (v2.1.0) — DeepSeek Harness (`dsh`) 专属双栖演示文稿插件
+# `dsh-plugin-slide-studio` (v2.1.1) — DeepSeek Harness (`dsh`) 原生可编辑 PPTX 插件
 
 专为本地 **[DeepSeek Harness (`@deepseek-ai/dsh`)](https://github.com/deepseek-ai/deepseek-harness)** 打造的 **Cordis 原生插件 + 内嵌技能包**。
 
@@ -6,11 +6,17 @@
 
 ---
 
-## ✨ v2.1.0 核心升级亮点
+## v2.1.1 纯净单文件交付
+
+默认只交付唯一原生可编辑 `.pptx`。HTML、临时 `assets/`、静态预览与 PowerPoint 实机渲染均为系统临时目录中的内部编译/自检中间物，验收后清理；只有用户当次明确要求网页版时才传 `standaloneHtmlPath` / `--standalone-html`。
+
+`cleanupSource: true` / `--cleanup-source` 仅在零错误、零告警且所请求的 Office 验收成功后删除草稿目录（含本地配图），HTML 路径入口只删除源文件；其余临时构建与预览目录由调用方在验收完成后清理。失败时保留返修源稿，清理失败返回 `cleanupError`，草稿内的 PPTX 成品受保护。
+
+## v2.1.0 功能基础
 
 1. **DSH 会话集成与多模型兼容性**：
    - 接入 DSH `workingDirectory` 服务，相对路径按当前会话目录解析，并传递 `execution.signal` 中止信号；
-   - 容忍多模型传入的字符串数字、布尔值与整数页键等弱类型参数；补充非视觉模型的结构化体检与预览交付指引；
+   - 容忍多模型传入的字符串数字、布尔值与整数页键等弱类型参数；补充非视觉模型的结构化体检与内部预览自检指引；
    - `officePreview` 在本次新建的 PowerPoint COM 实例完成渲染后自动退出并释放引用，避免预览进程残留，同时保留用户原有 PowerPoint 会话。
 2. **HTML → PPT 文本边界与原生图表修复**：
    - 修复 `<li>` 二次缩进、列表压行及文本框越出卡片右边界；
@@ -64,10 +70,10 @@ dsh plugin --profile web add ./
 
 ```bash
 # 编译单个 HTML 演示稿
-npx dsh-slide-studio render --html deck.html --out output.pptx
+npx dsh-slide-studio render --html "$TEMP/slide-build/deck.html" --out output.pptx --cleanup-source
 
 # 编译分步草稿目录并附加 Windows PowerPoint 实机渲染预览
-npx dsh-slide-studio render --draft ./draft --out output.pptx --office-preview
+npx dsh-slide-studio render --draft "$TEMP/slide-build/draft" --out output.pptx --office-preview --cleanup-source
 
 # 仅安装精简版 /slide-studio 技能到项目目录
 npx dsh-slide-studio install-skill --target ./.agents/skills/slide-studio
@@ -80,9 +86,9 @@ npx dsh-slide-studio install-skill --target ./.agents/skills/slide-studio
 | 类型 | 标识符 | 作用说明 |
 | :--- | :--- | :--- |
 | **Tool** | `slide_studio_guide` | 按需返回 4 套视觉世界、高定杂志版式（`layouts`）、光学/自由原语转场、原生图表或原生 SVG 示例，避免上下文冗余 |
-| **Tool** | `slide_studio_draft` | 按页创建、列出、修补和删除演示稿草稿（`init` / `upsert_slide` / `remove_slide` / `list`），彻底防止长 HTML 截断 |
+| **Tool** | `slide_studio_draft` | 按页创建、列出、修补、删除和交付后清理演示稿草稿（`init` / `upsert_slide` / `remove_slide` / `list` / `clean`），默认落入系统临时目录不污染工作区 |
 | **Tool** | `slide_studio_media` | 免密检索公开配图，并按目标宽高裁切保存为本地 PNG |
-| **Tool** | `slide_studio_render` | 接收 `draftDir`、`htmlPath` 或 `html`，导出可编辑 `.pptx` + 离线 `*-web.html` + `contact-sheet.png`（可选 `officePreview`），并返回结构化逐页体检报告 |
+| **Tool** | `slide_studio_render` | 接收 `draftDir`、`htmlPath` 或 `html`，默认仅导出纯净可编辑 `.pptx`（预览图写入系统临时目录，支持 `cleanupSource` 定稿自动清理草稿），并返回结构化逐页体检报告 |
 | **Skill** | `/slide-studio` | 自动注入精简高信噪比的工作流指南，引导模型完成“选视觉世界 → 定物理转场 → 分步写页 → 渲染体检 → 局部修页至零告警” |
 
 ---

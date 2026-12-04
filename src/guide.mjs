@@ -77,7 +77,7 @@ export function getGuide({ world, transition, section } = {}) {
       return [
         '每页 1280×720，只保留一个核心结论与 2–3 组硬证据；严禁连续页堆砌同类白底圆角框和密密麻麻圆点列表。正文 20–24px，题注至少 18px；把详尽论证放进 data-notes。',
         ...Object.entries(worlds).map(([key, info]) => key + ' — ' + info.material),
-        '调用 draft(action="init",draftDir,title,world)，再用 upsert_slide 逐页传 page 与 html，最后 render(draftDir,outputPptxPath)。guide 的 section 可选 world、layouts、transition、chart、svg（强烈建议开工前调一次 layouts 获取高定杂志版式）。',
+        '调用 draft(action="init",title,world) 自动在系统临时目录建草稿（不污染用户工作区），配图存入 <返回的draftDir>/assets/，再用 upsert_slide 逐页传 page 与 html，最后 render(draftDir,outputPptxPath,cleanupSource=true) 纯净导出唯一 .pptx。guide 的 section 可选 world、layouts、transition、chart、svg（强烈建议开工前调一次 layouts 获取高定杂志版式）。',
       ].join('\n');
     case 'world': {
       const key = validateWorld(world ?? 'editorial-print');

@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { expandUserPath } from './browser-runtime.mjs';
@@ -59,8 +60,13 @@ function escapeHtml(value) {
   return value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 }
 
-function resolveDraft(draftDir, cwd = process.cwd()) {
-  if (typeof draftDir !== 'string' || !draftDir.trim()) throw new Error('缺少 draftDir。');
+function resolveDraft(draftDir, cwd = process.cwd(), allowAutoTemp = false) {
+  if (typeof draftDir !== 'string' || !draftDir.trim()) {
+    if (allowAutoTemp) {
+      return path.join(os.tmpdir(), 'slide-studio-drafts', `draft-${randomUUID().slice(0, 8)}`);
+    }
+    throw new Error('缺少 draftDir。');
+  }
   return expandUserPath(draftDir, cwd);
 }
 
@@ -111,8 +117,36 @@ async function listKeys(storage) {
     .map(file => Number.parseInt(file.name, 10)).sort((a, b) => a - b);
 }
 
+export async function cleanDraftDir(draftDir, { cwd = process.cwd(), preservePaths = [] } = {}) {
+  const root = resolveDraft(draftDir, cwd, false);
+  const storage = path.join(root, storageName);
+  // 校验目录中确实包含本工具生成的合法草稿元数据，防止误删用户目录
+  await readMetadata(storage);
+  const protectedFiles = [...preservePaths];
+  // clean is also callable directly, so detect completed PPTX files without caller hints.
+  async function findPptx(dir) {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+      const candidate = path.join(dir, entry.name);
+      if (entry.isDirectory()) await findPptx(candidate);
+      else if (/\.pptx$/i.test(entry.name)) protectedFiles.push(candidate);
+    }
+  }
+  await findPptx(root);
+  for (const output of protectedFiles) {
+    const rel = path.relative(root, expandUserPath(output, cwd));
+    if (!rel || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel))) {
+      throw new Error('草稿目录内包含输出成品，拒绝清理以保护 PPTX；请先将成品移至目标目录。');
+    }
+  }
+  await fs.rm(root, { recursive: true, force: true });
+  return { ok: true, cleaned: true, draftDir: root };
+}
+
 export async function manageDraft({ action, draftDir, page, html, title, world, cwd = process.cwd() } = {}) {
-  const root = resolveDraft(draftDir, cwd);
+  if (action === 'clean') {
+    return cleanDraftDir(draftDir, { cwd });
+  }
+  const root = resolveDraft(draftDir, cwd, action === 'init');
   const storage = path.join(root, storageName);
   const meta = action === 'init' ? await initialize(root, storage, title, world) : await readMetadata(storage);
   if (action === 'upsert_slide') {
@@ -128,7 +162,7 @@ export async function manageDraft({ action, draftDir, page, html, title, world, 
   } else if (action === 'remove_slide') {
     await fs.rm(path.join(storage, validKey(page) + '.html'), { force: true });
   } else if (action !== 'list' && action !== 'init') {
-    throw new Error('action 应为 init、upsert_slide、remove_slide 或 list。');
+    throw new Error('action 应为 init、upsert_slide、remove_slide、list 或 clean。');
   }
   const pages = await listKeys(storage);
   return { ok: true, draftDir: root, title: meta.title, world: meta.world, pages, slideCount: pages.length };

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { PLUGIN_ROOT, expandUserPath } from './src/browser-runtime.mjs';
 import { convertHtmlToPptx } from './src/html2pptx-core.mjs';
 import { fetchAndCropImage, searchFreeMedia } from './src/media-tools.mjs';
-import { manageDraft, withDraftHtml } from './src/draft.mjs';
+import { cleanDraftDir, manageDraft, withDraftHtml } from './src/draft.mjs';
 import { getGuide } from './src/guide.mjs';
 
 let dshDefineTool = (spec) => spec;
@@ -75,9 +75,9 @@ export function apply(ctx, config = {}) {
     section: arg('string', 'overview、world、layouts、transition、chart 或 svg。'),
   }, (args) => getGuide(args));
 
-  register('slide_studio_draft', '按页创建或修补草稿。先 init，每次 upsert_slide 传单页，list 返回排序后的页键，remove_slide 按键移除。', {
-    action: arg('string', 'init、upsert_slide、remove_slide 或 list。', true),
-    draftDir: arg('string', '此演示稿的草稿目录，也作为相对资源路径的基准。', true),
+  register('slide_studio_draft', '按页创建、修补或清理草稿。init 时可省略 draftDir 自动在系统临时目录建草稿（不污染用户工作区），upsert_slide 传单页，list 列页键，remove_slide 删单页，clean 在交付后彻底删除草稿目录。', {
+    action: arg('string', 'init、upsert_slide、remove_slide、list 或 clean。', true),
+    draftDir: arg('string', '草稿目录路径（init 时省略则自动在系统临时目录创建并返回路径；其余操作传入该路径）。'),
     title: arg('string', 'init 时指定演示稿标题。'),
     world: arg('string', 'init 时指定视觉主题，默认 editorial-print。'),
     page: arg('number', 'upsert_slide/remove_slide 的稳定正整数页键，从 1 开始，按大小放映。'),
@@ -124,19 +124,27 @@ export function apply(ctx, config = {}) {
     });
   });
 
-  register('slide_studio_render', '从 draftDir、htmlPath 或 html 导出 PPTX、离线网页、预览图和逐页文字体检。用报告中的页键修补草稿。', {
+  register('slide_studio_render', '从 draftDir、htmlPath 或 html 纯净导出原生可编辑 PPTX 并执行逐页排版体检（默认不生成网页版，预览图自动写入系统临时目录供自检）。', {
     draftDir: arg('string', '分步工具创建的草稿目录。'),
     htmlPath: arg('string', '已有的完整 HTML 路径。'),
     html: arg('string', '完整 HTML 源码，支持 v1 调用方式。'),
     outputPptxPath: arg('string', '输出 .pptx 路径，支持相对路径、Windows 路径、~。', true),
-    standaloneHtmlPath: arg('string', '独立网页的输出路径，默认同名 -web.html。'),
-    previewDir: arg('string', '网页预览图目录，默认与 PPTX 同目录的 previews。'),
-    officePreview: arg('boolean', '设为 true 时额外使用 Windows PowerPoint 桌面版生成实机预览。'),
+    standaloneHtmlPath: arg('string', '可选。仅当用户明确索要网页版时传入路径；默认不生成任何 HTML 文件。'),
+    previewDir: arg('string', '可选。自定义预览目录；默认写入系统临时目录，保持 PPTX 目录纯净。'),
+    officePreview: arg('boolean', '设为 true 时额外使用 Windows PowerPoint 桌面版生成实机预览至临时目录。'),
+    cleanupSource: arg('boolean', '设为 true 时，若导出零错误且零告警，自动清理 draftDir 草稿目录或源 htmlPath 文件。'),
     animate: arg('string', 'auto 或 none，默认 auto。'),
     allowPetrolGreen: arg('boolean', '题材需要深青绿色时可启用。'),
   }, async (args, { cwd, signal }) => {
-    const { draftDir, officePreview, allowPetrolGreen, ...rest } = args;
-    const options = { ...rest, allowPetrolGreen: toBool(allowPetrolGreen), cwd, signal };
+    const { draftDir, officePreview, allowPetrolGreen, cleanupSource, ...rest } = args;
+    const shouldCleanup = toBool(cleanupSource);
+    const options = {
+      ...rest,
+      allowPetrolGreen: toBool(allowPetrolGreen),
+      cleanupSource: false,
+      cwd,
+      signal,
+    };
     if (draftDir && (options.html || options.htmlPath)) throw new Error('draftDir 与 html/htmlPath 请择一传入。');
     if (!options.outputPptxPath?.trim()) throw new Error('缺少 outputPptxPath。');
     const result = draftDir
@@ -153,6 +161,22 @@ export function apply(ctx, config = {}) {
         result.officePreviewError = error.message;
       }
     }
+    if (shouldCleanup && result.ok && !result.officePreviewError && result.error_count === 0 && result.warning_count === 0) {
+      try {
+        if (draftDir) {
+          await cleanDraftDir(draftDir, { cwd, preservePaths: [result.pptxPath, result.standaloneHtmlPath].filter(Boolean) });
+          result.cleanedDraft = true;
+        } else if (options.htmlPath) {
+          const absInput = expandUserPath(options.htmlPath, cwd);
+          if (path.resolve(absInput) !== path.resolve(result.pptxPath)) {
+            await fs.rm(absInput, { force: true });
+            result.cleanedSourceHtml = true;
+          }
+        }
+      } catch (error) {
+        result.cleanupError = error.message;
+      }
+    }
     return result;
   });
 
@@ -163,7 +187,7 @@ export function apply(ctx, config = {}) {
     const candidate = {
       name: 'slide-studio',
       description:
-        '按页制作演示文稿，导出可编辑图表、原生光学转场、PowerPoint 和离线网页版，按页检查投影可读性。',
+        '按页制作、检查并纯净导出原生可编辑 PowerPoint（.pptx），含可编辑图表、原生 SVG 与光学 Morph 转场。',
       invocation: {
         modelInvocable: true,
         userInvocable: true,

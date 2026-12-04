@@ -4,7 +4,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { PLUGIN_ROOT, expandUserPath } from './src/browser-runtime.mjs';
 import { convertHtmlToPptx } from './src/html2pptx-core.mjs';
-import { withDraftHtml } from './src/draft.mjs';
+import { cleanDraftDir, withDraftHtml } from './src/draft.mjs';
 import { renderPowerPoint } from './src/office-preview.mjs';
 
 async function main() {
@@ -37,20 +37,22 @@ async function main() {
         'office-preview': { type: 'boolean' },
         animate: { type: 'string' },
         'allow-petrol-green': { type: 'boolean' },
+        'cleanup-source': { type: 'boolean' },
       },
       strict: false,
     });
     if ((!values.html && !values.draft) || !values.out) {
-      console.error('用法: dsh-slide-studio render (--html <deck.html> | --draft <draftDir>) --out <output.pptx> [--office-preview]');
+      console.error('用法: dsh-slide-studio render (--html <deck.html> | --draft <draftDir>) --out <output.pptx> [--cleanup-source] [--office-preview]');
       process.exitCode = 1;
       return;
     }
     const common = {
       outputPptxPath: values.out,
-      standaloneHtmlPath: values['standalone-html'] || undefined,
+      standaloneHtmlPath: values['standalone-html'] || null,
       previewDir: values['preview-dir'],
       animate: values.animate || 'auto',
       allowPetrolGreen: Boolean(values['allow-petrol-green']),
+      cleanupSource: false,
     };
     const res = values.draft
       ? await withDraftHtml(values.draft, async (htmlPath, draftPageKeys) => ({
@@ -68,12 +70,26 @@ async function main() {
       }
     }
 
+    if (res.ok && values['cleanup-source'] && !res.officePreviewError && res.error_count === 0 && res.warning_count === 0) {
+      try {
+        if (values.draft) {
+          await cleanDraftDir(values.draft, { preservePaths: [res.pptxPath, res.standaloneHtmlPath].filter(Boolean) });
+          res.cleanedDraft = true;
+        } else if (values.html) {
+          await fs.rm(expandUserPath(values.html), { force: true });
+          res.cleanedSourceHtml = true;
+        }
+      } catch (error) {
+        res.cleanupError = error.message;
+      }
+    }
     console.log(JSON.stringify(res, null, 2));
     if (!res.ok) process.exitCode = 1;
     return;
   }
 
-  console.log(`dsh-plugin-slide-studio v2.0.0 CLI
+  const pkg = JSON.parse(await fs.readFile(new URL('./package.json', import.meta.url), 'utf8'));
+  console.log(`dsh-plugin-slide-studio v${pkg.version} CLI
 用法:
   1. 在 DeepSeek Harness (dsh) 中作为原生插件挂载（推荐，包含工具与技能）：
      dsh plugin --profile web add "${PLUGIN_ROOT}"
@@ -81,9 +97,9 @@ async function main() {
   2. 仅复制 SKILL.md 到当前项目的 .agents/skills/ 目录：
      npx dsh-slide-studio install-skill [--target ./.agents/skills/slide-studio]
 
-  3. 命令行直接编译 HTML 或草稿目录为可编辑 PPTX + 60fps 网页版：
-     npx dsh-slide-studio render --html deck.html --out output.pptx [--office-preview]
-     npx dsh-slide-studio render --draft ./draft --out output.pptx [--office-preview]`);
+  3. 命令行直接编译 HTML 或草稿目录为纯净可编辑 PPTX：
+     npx dsh-slide-studio render --html deck.html --out output.pptx [--cleanup-source] [--office-preview]
+     npx dsh-slide-studio render --draft ./draft --out output.pptx [--cleanup-source] [--office-preview]`);
 }
 
 main().catch((err) => {

@@ -4,6 +4,10 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { apply } from '../index.js';
+import JSZip from 'jszip';
+import { convertHtmlToPptx } from '../src/html2pptx-core.mjs';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 function createMockCtx() {
   const tools = new Map();
@@ -182,4 +186,120 @@ test('slide_studio_draft and slide_studio_render complete incremental authoring 
   assert.ok(rendered.pages[0].minFontPt >= 15);
   assert.equal((await fs.stat(outPptx)).size > 10000, true);
   assert.equal((await fs.stat(rendered.contactSheetPath)).size > 1000, true);
+});
+
+test('produces only pure .pptx in output directory by default and cleans temporary draft via cleanupSource', async (t) => {
+  const { tools } = createMockCtx();
+  const draft = tools.get('slide_studio_draft');
+  const render = tools.get('slide_studio_render');
+
+  const outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'slide-studio-pure-out-'));
+  t.after(() => fs.rm(outDir, { recursive: true, force: true }));
+  const outPptx = path.join(outDir, 'pure-deck.pptx');
+
+  // init 省略 draftDir 时自动落在系统临时目录，不在用户输出目录产生草稿文件夹
+  const initRes = JSON.parse(await draft.execute({
+    action: 'init',
+    title: '纯净单文件交付测试',
+    world: 'swiss-grid',
+  }));
+  t.after(() => fs.rm(initRes.draftDir, { recursive: true, force: true }));
+  assert.equal(initRes.ok, true);
+  assert.equal(path.dirname(initRes.draftDir).includes('slide-studio-drafts'), true);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKklEQVR4nGM4E6pEU8QwasGoBaMWjFowasGoBaMWjFowasGoBaMWDBULAD9TDEz0uMxwAAAAAElFTkSuQmCC', 'base64');
+  await fs.mkdir(path.join(initRes.draftDir, 'assets'));
+  await fs.writeFile(path.join(initRes.draftDir, 'assets', 'local.png'), png);
+
+  await draft.execute({
+    action: 'upsert_slide',
+    draftDir: initRes.draftDir,
+    page: 1,
+    html: '<section class="slide opening" data-role="cover" data-optical="custom" data-notes="验证输出目录无任何多余 HTML 或预览残留。"><script type="application/json" data-optical-layers>[{"kind":"image","morph":"local-image","src":"./assets/local.png","x":900,"y":140,"w":180,"h":180}]</script><h1>纯净输出验证</h1><p class="deck-lead">最终输出目录仅保留唯一可编辑 PPTX 文件。</p></section>',
+  });
+
+  const rendered = JSON.parse(await render.execute({
+    draftDir: initRes.draftDir,
+    outputPptxPath: outPptx,
+    cleanupSource: true,
+  }));
+  assert.equal(rendered.ok, true, JSON.stringify(rendered.issues));
+  assert.equal(rendered.standaloneHtmlPath, null);
+  assert.equal(rendered.cleanedDraft, true);
+
+  // 输出目录中必须有且仅有 pure-deck.pptx 一个文件（无 -web.html、无 previews 目录、无草稿文件）
+  const outEntries = await fs.readdir(outDir);
+  assert.deepEqual(outEntries, ['pure-deck.pptx']);
+
+  const zip = await JSZip.loadAsync(await fs.readFile(outPptx));
+  const media = Object.values(zip.files).filter(f => /^ppt\/media\//.test(f.name) && !f.dir);
+  assert.ok(media.length > 0);
+  assert.ok((await Promise.all(media.map(f => f.async('nodebuffer')))).some(b => b.equals(png)), '本地 PNG 必须完整内嵌后才能删除源图');
+
+  // 临时草稿目录也已被自动清理
+  await assert.rejects(() => fs.stat(initRes.draftDir));
+});
+
+
+test('cleanupSource retains HTML when warning or error needs revision', async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-retain-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  for (const kind of ['warning', 'error']) {
+    const htmlPath = path.join(root, kind + '.html');
+    const bad = kind === 'error' ? 'style="position:absolute;left:1400px"' : '';
+    await fs.writeFile(htmlPath, '<!doctype html><html><head><link rel="stylesheet" href="@slide-studio/assets/slide-base.css"></head><body data-theme="swiss-grid"><section class="slide opening" data-role="cover"><h1 ' + bad + '>保留返修源稿</h1></section></body></html>');
+    const result = await convertHtmlToPptx({ htmlPath, outputPptxPath: path.join(root, kind + '.pptx'), cleanupSource: true });
+    t.after(() => result.contactSheetPath && fs.rm(path.dirname(result.contactSheetPath), { recursive: true, force: true }));
+    assert.ok(kind === 'warning' ? result.warning_count > 0 : result.error_count > 0, JSON.stringify(result.issues));
+    assert.ok((await fs.stat(htmlPath)).isFile(), '返修时不得删除源 HTML');
+  }
+});
+
+test('draft with warnings stays available for revision with cleanupSource', async (t) => {
+  const { tools } = createMockCtx();
+  const draft = tools.get('slide_studio_draft');
+  const init = JSON.parse(await draft.execute({ action: 'init' }));
+  t.after(() => fs.rm(init.draftDir, { recursive: true, force: true }));
+  const out = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-warning-out-'));
+  t.after(() => fs.rm(out, { recursive: true, force: true }));
+  await draft.execute({ action: 'upsert_slide', draftDir: init.draftDir, page: 1, html: '<section class="slide opening" data-role="cover"><h1>保留待修草稿</h1></section>' });
+  const result = JSON.parse(await tools.get('slide_studio_render').execute({ draftDir: init.draftDir, outputPptxPath: path.join(out, 'deck.pptx'), cleanupSource: true }));
+  t.after(() => result.contactSheetPath && fs.rm(path.dirname(result.contactSheetPath), { recursive: true, force: true }));
+  assert.ok(result.warning_count > 0, JSON.stringify(result.issues));
+  assert.notEqual(result.cleanedDraft, true);
+  assert.deepEqual(JSON.parse(await draft.execute({ action: 'list', draftDir: init.draftDir })).pages, [1]);
+});
+
+test('cleanup never deletes a PPTX exported inside its draft directory', async (t) => {
+  const { tools } = createMockCtx();
+  const draft = tools.get('slide_studio_draft');
+  const init = JSON.parse(await draft.execute({ action: 'init' }));
+  t.after(() => fs.rm(init.draftDir, { recursive: true, force: true }));
+  await draft.execute({ action: 'upsert_slide', draftDir: init.draftDir, page: 1, html: '<section class="slide opening" data-role="cover" data-notes="验证不得误删成品"><h1>保留最终成品</h1></section>' });
+  const out = path.join(init.draftDir, 'deck.pptx');
+  const result = JSON.parse(await tools.get('slide_studio_render').execute({ draftDir: init.draftDir, outputPptxPath: out, cleanupSource: true }));
+  t.after(() => result.contactSheetPath && fs.rm(path.dirname(result.contactSheetPath), { recursive: true, force: true }));
+  assert.ok((await fs.stat(out)).size > 10000, '成品位于草稿目录时必须保留');
+  assert.notEqual(result.cleanedDraft, true);
+  assert.match(result.cleanupError, /PPTX|输出|成品/);
+});
+
+test('CLI help reports package version 2.1.1', async () => {
+  const pkg = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url)));
+  assert.equal(pkg.version, '2.1.1');
+  const help = execFileSync(process.execPath, [fileURLToPath(new URL('../cli.js', import.meta.url)), '--help'], { encoding: 'utf8', windowsHide: true });
+  assert.match(help, new RegExp('v' + pkg.version.replaceAll('.', '\\.')));
+});
+
+
+test('inline HTML source uses system temp and is removed even on conversion failure', async (t) => {
+  const out = await fs.mkdtemp(path.join(os.tmpdir(), 'studio-inline-out-'));
+  t.after(() => fs.rm(out, { recursive: true, force: true }));
+  let source;
+  await assert.rejects(() => convertHtmlToPptx({ html: '<!doctype html><h1>No slides</h1>', outputPptxPath: path.join(out, 'deck.pptx') }), err => {
+    source = err.message.split(': ').at(-1);
+    assert.ok(path.relative(os.tmpdir(), source).startsWith('slide-studio-source-'), err.message);
+    return true;
+  });
+  await assert.rejects(() => fs.stat(path.dirname(source)), { code: 'ENOENT' });
+  assert.deepEqual(await fs.readdir(out), []);
 });

@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-slide-studio",
-  "version": "2.1.0",
-  "description": "Dual-mode HTML2PPTX presentation studio plugin & skill for DeepSeek Harness (dsh): zero-Python native editable PPTX with optical & custom primitive Morph, native SVG diagrams, projection readability audit, and multi-model draft workflow.",
+  "version": "2.1.1",
+  "description": "Single-file editable PPTX presentation studio plugin & skill for DeepSeek Harness (dsh): zero-Python native editable PPTX with optical & custom primitive Morph, native SVG diagrams, projection readability audit, and multi-model draft workflow.",
   "type": "module",
   "main": "./index.js",
   "scripts": {
@@ -36,8 +36,8 @@
   ],
   "dsh": {
     "title": {
-      "en": "Slide Studio (HTML2PPTX & 60fps Web Slides)",
-      "zh": "Slide Studio 双栖高颜值演示文稿工作台"
+      "en": "Slide Studio (Editable PPTX)",
+      "zh": "Slide Studio 原生可编辑 PPTX 工作台"
     },
     "icon": "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='14' fill='%231E3A8A'/><rect x='10' y='12' width='44' height='28' rx='5' fill='%23FFFFFF'/><rect x='15' y='17' width='18' height='6' rx='2' fill='%232563EB'/><rect x='15' y='26' width='14' height='9' rx='2' fill='%23DBEAFE'/><circle cx='42' cy='26' r='7' fill='none' stroke='%23F97316' stroke-width='4'/><path d='M24 46h16M32 40v12' stroke='%2393C5FD' stroke-width='3.5' stroke-linecap='round'/></svg>",
     "bundle": {
